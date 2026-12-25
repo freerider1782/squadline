@@ -3,22 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Squadline: light voice chat for gamers</title>
+<title>Squadline Voice Chat: free, light voice chat for gamers</title>
+<meta name="description" content="Download Squadline, a free Windows voice and text chat for gamers that uses little internet data. Call friends directly while you play.">
+<link rel="canonical" href="https://freerider1782.github.io/squadline/">
 <style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;text-align:center;color:#f1efff;background:radial-gradient(100% 70% at 50% 0,#322573,#12102a 70%) #12102a;font:18px/1.6 "Segoe UI",system-ui,sans-serif}
-main{max-width:34rem;padding:2rem}
-h1{font-size:3.5rem;margin:0;letter-spacing:-.03em}
-a{display:inline-block;margin:1.5rem 0;padding:1rem 2rem;border-radius:12px;background:#8b72ff;color:#100c28;font-weight:600;text-decoration:none}
-p,small{color:#b9b6da}
+*{box-sizing:border-box}body{margin:0;background:#0d0c1f;color:#eeecff;font:17px/1.6 'Segoe UI',system-ui,sans-serif}
+header{text-align:center;padding:6rem 1.5rem 4rem;background:radial-gradient(90% 100% at 50% 0,#3b2a86,transparent)}
+.orb{width:6rem;height:6rem;margin:auto;border-radius:50%;border:3px solid #7f68f0;animation:p 2s ease-out infinite}
+@keyframes p{0%{box-shadow:0 0 0 0 #7f68f088,inset 0 0 2rem #7f68f0}100%{box-shadow:0 0 0 2.5rem #7f68f000,inset 0 0 2rem #7f68f0}}
+@media (prefers-reduced-motion:reduce){.orb{animation:none}}
+h1{font-size:clamp(3rem,10vw,6rem);margin:1.5rem 0 0;letter-spacing:-.04em;line-height:1.1}
+.btn{display:inline-block;margin:1.5rem 0 .5rem;padding:1rem 2.2rem;border-radius:14px;background:#7f68f0;color:#0d0c1f;font-weight:700;text-decoration:none}
+main{max-width:56rem;margin:auto;padding:0 1.5rem 4rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem}
+.card{background:#19183a;border:1px solid #37345f;border-radius:16px;padding:1.2rem}h3{margin:0 0 .3rem}small,.card p{color:#b9b6da}h2{margin-top:3rem}
 </style>
 </head>
 <body>
+<header>
+<div class="orb"></div>
+<h1>Squadline</h1>
+<p>Voice chat for gamers that stays out of your game’s way.</p>
+<a class="btn" href="https://github.com/freerider1782/squadline/releases/latest/download/Squadline-Setup.exe">Download for Windows</a><br>
+<small>Free · 64-bit Windows · about 90 MB</small>
+</header>
 <main>
-  <h1>Squadline</h1>
-  <p>Voice and text chat for your squad. Small on data, simple to use.</p>
-  <a href="https://github.com/freerider1782/squadline/releases/latest/download/Squadline-Windows.zip">Download for Windows</a>
-  <p>Extract the zip, then run Squadline.exe.</p>
-  <small>64-bit Windows. The app is not code-signed, so Windows may warn you the first time.</small>
+<div class="grid">
+<div class="card"><h3>Light on data</h3><p>Compressed voice, sent directly to your friend.</p></div>
+<div class="card"><h3>Call and chat</h3><p>Add friends by nickname and see who is online.</p></div>
+<div class="card"><h3>Make it yours</h3><p>Profile pictures, backgrounds and voice settings.</p></div>
+<div class="card"><h3>Game friendly</h3><p>Press Ctrl+Shift+M to mute without leaving your game.</p></div>
+</div>
+<h2>Get started</h2>
+<ol><li>Download and run the installer.</li><li>Create an account and click the link in your email.</li><li>Pick a nickname, add a friend and call.</li></ol>
+<h2>Good to know</h2>
+<p>The installer is not code-signed, so Windows may warn you. Choose <b>More info</b>, then <b>Run anyway</b>, only if you downloaded it from this page.</p>
+<p>Chat history is stored online without end-to-end encryption, and the app owner can read it. A direct call can reveal your IP address to the friend you call.</p>
 </main>
 </body>
 </html>
