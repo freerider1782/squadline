@@ -1,0 +1,59 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https: wss:; media-src 'self' mediastream:"><title>Squadline</title><style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100vh;background:#111024;color:#eeecff;font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+input,select,button{font:inherit;color:inherit;background:#22204a;border:1px solid #37345f;border-radius:10px;padding:.5rem .7rem}
+button{cursor:pointer}button:hover{filter:brightness(1.25)}.main{background:#7f68f0;border-color:#7f68f0;font-weight:600}.red{background:#8d2942}
+input:not([type]),input[type=email],input[type=password],input[type=text],select{width:100%}
+.gate{max-width:20rem;margin:0 auto;padding-top:14vh;display:grid;gap:.6rem;text-align:center}
+#app{display:grid;grid-template-columns:15rem 1fr;height:100vh}
+aside{background:#19183a;padding:.8rem;display:flex;flex-direction:column;gap:.6rem;overflow:auto}
+section{display:flex;flex-direction:column;gap:.6rem;padding:1rem;min-height:0}
+.row{display:flex;gap:.4rem;align-items:center}.grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.friend{display:flex;gap:.6rem;align-items:center;text-align:left;background:none;border-color:transparent}.friend.sel{background:#2a2759}
+.av{width:2rem;height:2rem;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#111024;background:#7f68f0;position:relative;flex:none}
+.av::after{content:"";position:absolute;right:-1px;bottom:-1px;width:.65rem;height:.65rem;border-radius:50%;border:2px solid #19183a;background:#77738f}
+.online::after{background:#4be3ae}.busy::after{background:#ffb14a}
+small{display:block;color:#a5a2c8}
+#log{flex:1;overflow:auto;overflow-wrap:anywhere}#log div{margin:.3rem 0}
+.bar{background:#2a2759;border-radius:12px;padding:.6rem .8rem}
+dialog{background:#19183a;color:inherit;border:1px solid #37345f;border-radius:16px;width:22rem}dialog label{display:block;margin:.5rem 0}
+#status{position:fixed;bottom:4rem;right:1rem;background:#37345f;border-radius:8px;padding:.3rem .8rem}#status:empty{display:none}
+aside{background:#19183ad9}.gate h1{font-size:2.4rem}
+#splash{position:fixed;inset:0;z-index:9;display:grid;place-content:center;justify-items:center;gap:1rem;background:#111024;pointer-events:none;animation:out .5s 1.7s forwards}
+#splash i{width:5rem;height:5rem;border-radius:50%;border:3px solid #7f68f0;animation:pulse .9s ease-out 2}
+#splash b{font-size:2rem;animation:up .8s both}
+@keyframes pulse{0%{transform:scale(.3);opacity:0}60%{box-shadow:0 0 0 1.2rem #7f68f033,inset 0 0 2rem #7f68f0}100%{transform:scale(1)}}
+@keyframes up{from{opacity:0;transform:translateY(1rem)}}
+@keyframes out{to{opacity:0;visibility:hidden}}
+#log{border-radius:14px;padding:.6rem .8rem}
+</style></head><body><div id="splash"><i></i><b>Squadline</b></div>
+<form id="auth" class="gate"><h1>Squadline</h1>
+<input id="email" type="email" placeholder="Email" required><input id="pass" type="password" placeholder="Password" required><input id="pass2" type="password" placeholder="Repeat password">
+<button class="main" id="go">Sign in</button><button type="button" id="forgot">Forgot password</button><button type="button" id="swap">Create an account</button></form>
+<form id="profile" class="gate" hidden><h2>Pick a permanent nickname</h2><input id="nick" maxlength="20" required><button class="main">Save</button></form>
+<div id="app" hidden>
+<aside>
+<div class="row"><span id="myav" class="av online"></span><span class="grow"><b id="myname"></b><small id="mynick"></small></span><button id="gear" title="Settings">⚙</button></div>
+<select id="state" aria-label="Status"><option value="online">Online</option><option value="busy">Busy</option><option value="offline">Invisible</option></select>
+<form id="add" class="row"><input id="fnick" placeholder="Add by nickname" maxlength="20" required><button>+</button></form>
+<input id="search" placeholder="Search friends" aria-label="Search friends">
+<div id="requests"></div><div id="flist" style="display:grid;gap:.2rem"></div>
+</aside>
+<section>
+<div id="ring" class="bar row" hidden><span class="grow" id="caller"></span><button class="main" id="accept">Answer</button><button class="red" id="decline">Decline</button></div>
+<div id="callbar" class="bar row" hidden><span class="grow" id="callinfo"></span><button id="mute">Mute</button><button class="red" id="hang">Hang up</button></div>
+<div id="empty" style="margin:auto;color:#a5a2c8">Select a friend to chat or call.</div>
+<div id="head" class="row" hidden><span class="grow"><b id="fname"></b><small id="fabout"></small></span><button class="main" id="call">Call</button><button id="remove">Remove</button></div>
+<div id="log"></div>
+<form id="chat" hidden><input id="msg" placeholder="Message" maxlength="500" autocomplete="off"></form>
+</section></div>
+<dialog id="dlg"><form id="account">
+<h3>Profile</h3><label>Display name<input id="dname" maxlength="24"></label><label>About me<input id="about" maxlength="80"></label><label>Profile picture <input id="photo" type="file" accept="image/*"></label><label>Avatar color <input id="color" type="color" value="#7f68f0"></label>
+<h3>Appearance</h3><label>App background<select id="bg"></select><input id="bgfile" type="file" accept="image/*"></label><label>Chat background<select id="chatbg"></select><input id="chatbgfile" type="file" accept="image/*"></label><h3>Voice</h3><label>Microphone<select id="mic"></select></label><label>Speaker<select id="speaker"></select></label><label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="1"></label>
+<label>Data use<select id="quality"><option value="10000">Lowest</option><option value="16000" selected>Balanced</option><option value="24000">Clearer</option></select></label>
+<label><input id="noise" type="checkbox" checked> Noise suppression</label><label><input id="echo" type="checkbox" checked> Echo cancellation</label><label><input id="gain" type="checkbox" checked> Automatic mic level</label><label><input id="ptt" type="checkbox"> Push-to-talk (hold Space, window focused)</label>
+<h3>Alerts</h3><label><input id="notify" type="checkbox" checked> Call notifications</label><label><input id="sound" type="checkbox" checked> Ring sound</label>
+<h3>Account</h3><label>New password (optional)<input id="newpass" type="password" minlength="8"></label>
+<div class="row"><button class="main">Save</button><button type="button" id="close">Close</button><button type="button" class="red" id="signout">Sign out</button></div></form></dialog>
+<div id="status" role="status"></div>
+<script src="bundle.js"></script></body></html>
