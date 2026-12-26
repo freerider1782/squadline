@@ -16,7 +16,16 @@ function slim(sdp) {
 
 // Online accounts through Firebase Authentication. No password is stored on this PC.
 let creating = false;
-const say = t => $('status').textContent = t;
+const say = (t, action) => {
+  if (!t) return;
+  const d = document.createElement('div');
+  d.className = 'toast';
+  d.textContent = t;
+  if (action) d.onclick = () => { action(); d.remove(); };
+  $('status').append(d);
+  setTimeout(() => d.classList.add('leaving'), 4200);
+  setTimeout(() => d.remove(), 4700);
+};
 const messages = {
   EMAIL_EXISTS: 'That email already has an account. Sign in instead.',
   INVALID_LOGIN_CREDENTIALS: 'Wrong email or password.',
@@ -165,7 +174,7 @@ async function watch(path, changed, query = '') {
 }
 async function listen() {
   streams.forEach(s => s.close());
-  streams = await Promise.all([watch('calls/' + user.uid, incoming)]);
+  streams = await Promise.all([watch('calls/' + user.uid, incoming), watch('inbox/' + user.uid, inbox)]);
   if (open) openChat(open);
 }
 
@@ -230,6 +239,11 @@ function draw() {
 $('search').oninput = draw;
 async function bubble(path, m) {
   const d = document.createElement('div'), who = document.createElement('b');
+  if (m.sys) {
+    d.className = 'sys';
+    d.textContent = `${m.text} · ${new Date(m.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    return d;
+  }
   names[m.from] ??= (await db('GET', 'profiles/' + m.from))?.name || friends[m.from]?.nick || 'Member';
   d.className = m.from === user.uid ? 'msg own' : 'msg';
   who.textContent = m.from === user.uid ? 'You' : names[m.from];
@@ -252,6 +266,12 @@ async function bubble(path, m) {
     d.append(q);
   }
   d.append(String(m.text));
+  if (m.from === user.uid && m.at) {
+    const tick = document.createElement('span');
+    tick.className = 'tick';
+    tick.dataset.at = m.at;
+    d.append(tick);
+  }
   if (m.media) {
     const src = media[m.media] ??= await db('GET', `media/${path}/${m.media}`);
     if (/^data:(image\/(jpeg|png|gif|webp)|video\/(mp4|webm));base64,/.test(src)) {
@@ -266,6 +286,7 @@ async function bubble(path, m) {
 }
 async function openChat(id) {
   open = id;
+  seen = 0;
   setReply(null);
   chatStream?.close();
   typeStream?.close();
@@ -279,12 +300,17 @@ async function openChat(id) {
     const rows = await Promise.all(Object.keys(all).sort().map(k => bubble(path, all[k])));
     if (open !== id || v !== version) return;
     $('log').replaceChildren(...rows);
+    ticks();
+    markRead();
     $('log').scrollTop = $('log').scrollHeight;
   }, query);
   const typing = await watch('typing/' + path, async () => {
     const t = await db('GET', 'typing/' + path) || {};
     if (open !== id) return;
-    $('typing').hidden = !Object.entries(t).some(([u, at]) => u !== user.uid && now() - at < 4000);
+    const others = Object.entries(t).filter(([u]) => u !== user.uid).map(x => x[1]);
+    seen = Math.max(0, ...others.map(x => x.r || 0));
+    ticks();
+    $('typing').hidden = !others.some(x => now() - x.t < 4000);
     clearTimeout(typeTimer);
     typeTimer = setTimeout(() => $('typing').hidden = true, 4000);
   });
@@ -293,7 +319,7 @@ async function openChat(id) {
 $('msg').oninput = () => {
   if (Date.now() - lastTyped < 2500) return;
   lastTyped = Date.now();
-  db('PUT', `typing/${chatPath(open)}/${user.uid}`, { '.sv': 'timestamp' }).catch(() => {});
+  db('PATCH', `typing/${chatPath(open)}/${user.uid}`, { t: { '.sv': 'timestamp' } }).catch(() => {});
 };
 $('chat').onsubmit = e => {
   e.preventDefault();
@@ -301,7 +327,7 @@ $('chat').onsubmit = e => {
   if (!text || !open) return;
   $('msg').value = '';
   $('emojis').hidden = true;
-  db('POST', chatPath(open), { from: user.uid, at: { '.sv': 'timestamp' }, text, ...(reply && { reply }) }).catch(fail);
+  db('POST', chatPath(open), { from: user.uid, at: { '.sv': 'timestamp' }, text, ...(reply && { reply }) }).then(ping(open)).catch(fail);
   setReply(null);
 };
 $('emojis').replaceChildren(...[...'😀😂🤣😊😍😎🤔😴😭😡🥳🤯👍👎👏🙏💪👀🔥💯🎮🏆💀❤'].map(x => {
@@ -359,6 +385,7 @@ async function share(kind) {
     c.video.getTracks().forEach(t => t.stop());
     c.room.removeStream(c.video, { target: c.peer });
     c.video = c.kind = null;
+    $('self').hidden = true;
     c.vid.send(false, { target: c.peer });
   }
   if (same) return;
@@ -370,6 +397,8 @@ async function share(kind) {
     if (call !== c) return v.getTracks().forEach(t => t.stop());
     c.video = v;
     c.kind = kind;
+    $('self').srcObject = v;
+    $('self').hidden = false;
     c.room.addStream(v, { target: c.peer });
     c.vid.send(true, { target: c.peer });
     setTimeout(() => c.room.getPeers()[c.peer]?.connection?.getSenders().filter(s => s.track?.kind === 'video').forEach(s => {
@@ -435,6 +464,7 @@ async function start(code, name) {
     setTimeout(limit, 2000);
     mine.peer = peerId;
     mine.since = Date.now();
+    if (mine.to) logCall(mine.to, '📞 Call started');
     $('callbar').classList.remove('pulse');
     if (mine.wantCam) share('cam');
   });
@@ -454,6 +484,10 @@ function hangUp(message = '') {
   if (!call) return;
   const c = call;
   call = null;
+  if (c.to && c.since) logCall(c.to, `📵 Call ended, lasted ${clock(Date.now() - c.since)}`);
+  else if (c.to) logCall(c.to, '📞 Missed call');
+  $('self').hidden = true;
+  $('self').srcObject = null;
   clearTimeout(c.timeout);
   c.mic.getTracks().forEach(t => t.stop());
   c.audio.srcObject = null;
@@ -588,7 +622,6 @@ $('signout').onclick = async () => {
   localStorage.removeItem('session');
   location.reload();
 };
-$('status').onclick = () => say('');
 
 // Pictures and backgrounds
 async function shrink(file, size, square) {
@@ -690,7 +723,7 @@ async function sendMedia(src, id) {
   const saved = await db('POST', `media/${path}`, src);
   await db('POST', path, { from: user.uid, at: { '.sv': 'timestamp' }, text: '', media: saved.name, ...(reply && { reply }) });
   setReply(null);
-  say('');
+  ping(id)();
 }
 
 // Zoom: wheel to zoom, drag to move.
@@ -808,3 +841,38 @@ addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); takePicture(e.dataTransfer.files[0]); });
 $('reqbtn').onclick = () => $('rdlg').showModal();
 $('rclose').onclick = () => $('rdlg').close();
+
+let seen = 0, inboxSeen = null;
+const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+function logCall(id, text) {
+  db('POST', chatPath(id), { from: user.uid, at: { '.sv': 'timestamp' }, text, sys: true }).catch(() => {});
+}
+function ticks() {
+  for (const t of $('log').querySelectorAll('.tick')) {
+    const read = seen >= +t.dataset.at;
+    t.textContent = read ? '✓✓' : '✓';
+    t.title = read ? 'Read' : 'Sent';
+    t.classList.toggle('read', read);
+  }
+}
+function markRead() {
+  if (open && document.hasFocus()) db('PATCH', `typing/${chatPath(open)}/${user.uid}`, { r: { '.sv': 'timestamp' } }).catch(() => {});
+}
+addEventListener('focus', markRead);
+// Tell friends a new message is waiting.
+const ping = id => () => {
+  const to = groups[id] ? Object.keys(groups[id].members || {}).filter(x => x !== user.uid && friends[x]) : [id];
+  to.forEach(x => db('PUT', `inbox/${x}/${user.uid}`, { at: { '.sv': 'timestamp' }, ...(groups[id] && { group: id }) }).catch(() => {}));
+};
+async function inbox() {
+  const all = await db('GET', 'inbox/' + user.uid) || {};
+  for (const [from, m] of Object.entries(all)) {
+    const chat = m.group || from, f = friends[from];
+    if (inboxSeen && inboxSeen[from] !== m.at && f && !(open === chat && document.hasFocus())) {
+      const text = `💬 New message from ${f.name}${groups[m.group] ? ' in ' + groups[m.group].name : ''}`;
+      say(text, () => openChat(chat));
+      if (!document.hasFocus() && $('state').value !== 'busy') new Notification('Squadline', { body: text });
+    }
+  }
+  inboxSeen = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v.at]));
+}

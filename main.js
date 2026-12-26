@@ -3,12 +3,23 @@ const { execFile } = require('child_process');
 const path = require('path');
 const { spawn } = require('child_process');
 const { createHash } = require('crypto');
-const { app, BrowserWindow, globalShortcut, desktopCapturer, dialog } = require('electron');
+const { app, BrowserWindow, globalShortcut, desktopCapturer, dialog, Tray, Menu, nativeImage } = require('electron');
 if (!app.requestSingleInstanceLock()) app.quit();
+let tray;
 app.whenReady().then(() => {
   const win = new BrowserWindow({ width: 820, height: 640, minWidth: 640, autoHideMenuBar: true,
     webPreferences: { backgroundThrottling: false } });
   win.removeMenu();
+  // Closing the window keeps Squadline running next to the clock.
+  let quitting = false;
+  app.on('before-quit', () => quitting = true);
+  win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  const show = () => { win.show(); win.focus(); };
+  app.on('second-instance', show);
+  tray = new Tray(nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAeUlEQVR4nO3WMRKAIAxEUY7LLbyyN4DOGUclIRJ2iy1Skv8qTTnqWZATedSMSQFY0TAmM+5CZIZdkF3xT8TO+CuCDpAdfyAQ8RtCAFT8QggggAA0APiHSACK3zHFQUIBgB+lFGf5SshwvwfwB2Hu9gJmMFP7IoCl0wGKpCXLSWvrhwAAAABJRU5ErkJggg==').resize({ width: 16, height: 16 }));
+  tray.setToolTip('Squadline');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Squadline', click: show }, { label: 'Quit', click: () => app.quit() }]));
+  tray.on('click', show);
   win.webContents.session.setDisplayMediaRequestHandler(async (request, done) => {
     const list = (await desktopCapturer.getSources({ types: ['screen', 'window'] })).slice(0, 8);
     const { response } = await dialog.showMessageBox(win, { message: 'What do you want to share?',

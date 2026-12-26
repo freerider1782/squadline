@@ -52,12 +52,18 @@ blockquote{margin:.2rem 0;padding:.1rem .6rem;border-left:3px solid #a996ff;opac
 #tabs{grid-column:1;grid-row:1/3;flex-direction:column;align-items:stretch;justify-content:flex-start;margin:0;border-right:1px solid #37345f;padding-right:.8rem}#tabs button{text-align:left}
 #account details{grid-column:2;grid-row:1;overflow:auto;min-height:0}#account details:not([open]){display:none}
 #account summary{display:block;list-style:none;background:none;font-size:1.25rem;pointer-events:none;padding:0 0 .6rem}
-#account>.row{grid-column:2;grid-row:2;justify-content:flex-end;border-top:1px solid #37345f;padding-top:.6rem}
+#account>.actions{grid-column:2;grid-row:2;justify-content:flex-end;border-top:1px solid #37345f;padding-top:.6rem}
 #requests:not(:empty)+#norequests{display:none}
 .msg{position:relative;margin-left:2.4rem!important;border:1px solid #37345f;box-shadow:0 2px 8px #0004}.msg.own{margin-left:auto!important;margin-right:2.4rem!important;background:linear-gradient(135deg,#5a48c8,#43349a)}
 .mini.av{position:absolute;left:-2.4rem;top:0;width:1.9rem;height:1.9rem;font-size:.85rem}.msg.own .mini.av{left:auto;right:-2.4rem}.mini.av::after{display:none}
 time{font-size:.7rem;opacity:.6;margin-left:.5rem}
 #chat{background:#19183a;border:1px solid #37345f;border-radius:16px;padding:.35rem}#chat input[type=text]{border:0;background:none}
+#self{width:14rem;max-height:9rem;border-radius:12px;background:#000;border:2px solid #7f68f0}
+#status{background:none;padding:0;display:flex;flex-direction:column;gap:.5rem}
+.toast{background:#2a2759;border:1px solid #7f68f0;border-left-width:5px;border-radius:12px;padding:.7rem 1rem;max-width:20rem;cursor:pointer;box-shadow:0 8px 24px #0008;animation:slide .35s cubic-bezier(.2,1.4,.4,1);transition:.5s}
+.toast.leaving{opacity:0;transform:translateX(2rem)}@keyframes slide{from{opacity:0;transform:translateX(3rem)}}
+.sys{align-self:center;text-align:center;font-size:.8rem;color:#a5a2c8;background:#22204a80;border-radius:20px;width:fit-content;padding:.2rem .9rem;margin:.5rem auto!important}
+.tick{font-size:.75rem;margin-left:.5rem;opacity:.6}.tick.read{color:#4be3ae;opacity:1}
 </style></head><body><div id="splash"><i></i><b>Squadline</b></div>
 <form id="auth" class="gate"><h1>Squadline</h1>
 <input id="email" type="email" placeholder="Email" required><input id="pass" type="password" placeholder="Password" required><input id="pass2" type="password" placeholder="Repeat password">
@@ -74,7 +80,7 @@ time{font-size:.7rem;opacity:.6;margin-left:.5rem}
 </aside>
 <section>
 <div id="ring" class="bar row" hidden><span class="grow" id="caller"></span><button class="main" id="accept">📞 Answer</button><button class="red" id="decline">✖ Decline</button></div>
-<div id="callbar" class="stage" hidden><span id="callav" class="av"></span><b id="callinfo"></b><small id="timer"></small><div class="row controls"><button id="mute">🎤 Mute</button><button id="cambtn">📹 Camera</button><button id="screen">🖥️ Share</button><button class="red" id="hang">📵 Hang up</button></div></div>
+<div id="callbar" class="stage" hidden><span id="callav" class="av"></span><b id="callinfo"></b><small id="timer"></small><video id="self" autoplay muted playsinline hidden></video><div class="row controls"><button id="mute">🎤 Mute</button><button id="cambtn">📹 Camera</button><button id="screen">🖥️ Share</button><button class="red" id="hang">📵 Hang up</button></div></div>
 <div id="empty" style="margin:auto;color:#a5a2c8">Select a friend to chat or call.</div>
 <div id="head" class="row" hidden><span class="grow"><b id="fname"></b><small id="fabout"></small></span><button class="main" id="call">📞 Call</button><button id="vcall">📹 Video</button><button id="remove">🗑️</button></div>
 <video id="video" autoplay muted playsinline controls hidden></video><div id="log"></div><div id="typing" hidden><i></i><i></i><i></i></div><div id="emojis" hidden></div>
@@ -88,7 +94,7 @@ time{font-size:.7rem;opacity:.6;margin-left:.5rem}
 <label>Video quality<select id="vquality"><option value="hd">HD</option><option value="saver">Data saver</option></select></label><label><input id="noise" type="checkbox" checked> Noise suppression</label><label><input id="echo" type="checkbox" checked> Echo cancellation</label><label><input id="gain" type="checkbox" checked> Automatic mic level</label><label><input id="ptt" type="checkbox"> Push-to-talk (hold Space, window focused)</label>
 </details><details name="s"><summary>🔔 Sounds & alerts</summary><label><input id="notify" type="checkbox" checked> Call notifications</label><label><input id="sound" type="checkbox" checked> Ring sound</label><label>Ringtone<select id="ringtone"><option value="classic">Classic</option><option value="marimba">Marimba</option><option value="crystal">Crystal</option><option value="pulse">Pulse</option><option value="arcade">Arcade</option><option value="calm">Calm</option><option value="custom">My sound</option></select></label><label>Ring volume<input id="ringvol" type="range" min="0" max="1" step="0.05" value="0.6"></label><label>Upload sound<input id="ringfile" type="file" accept="audio/*"></label><button type="button" id="ringtest">▶ Test</button>
 </details><details name="s"><summary>🎮 Activity</summary><label><input id="showgame" type="checkbox" checked> Show friends what I’m playing</label><label>Other games, one per line (game.exe=Name)<textarea id="games" rows="4"></textarea></label></details><details name="s"><summary>🔒 Account</summary><label>New password (optional)<input id="newpass" type="password" minlength="8"></label>
-</details><div class="row"><button class="main">Save</button><button type="button" id="close">Close</button><button type="button" class="red" id="signout">Sign out</button></div></form></dialog>
+</details><div class="row actions"><button class="main">Save</button><button type="button" id="close">Close</button><button type="button" class="red" id="signout">Sign out</button></div></form></dialog>
 <dialog id="adlg"><h3>➕ Add a friend</h3><small>Type their exact nickname.</small><form id="add" class="row"><input id="fnick" placeholder="Add by nickname" maxlength="20" required><button>Send</button></form>
 <button type="button" id="aclose">Close</button></dialog>
 <dialog id="rdlg"><h3>📬 Friend requests</h3><div id="requests"></div><p id="norequests">No new requests.</p><button type="button" id="rclose">Close</button></dialog>
