@@ -165,7 +165,7 @@ async function watch(path, changed, query = '') {
 }
 async function listen() {
   streams.forEach(s => s.close());
-  streams = await Promise.all([watch('calls/' + user.uid, incoming), watch('requests/' + user.uid, refresh), watch('friends/' + user.uid, refresh)]);
+  streams = await Promise.all([watch('calls/' + user.uid, incoming)]);
   if (open) openChat(open);
 }
 
@@ -177,6 +177,8 @@ async function refresh() {
     return [id, { nick, name: p?.name || nick, about: p?.about || '', color: p?.color, photo: await photoOf(id, p?.pv), state }];
   }));
   friends = Object.fromEntries(entries);
+  const mine = await db('GET', 'userGroups/' + user.uid);
+  groups = Object.fromEntries((await Promise.all(Object.keys(mine || {}).map(async g => [g, await db('GET', 'groups/' + g).catch(() => null)]))).filter(x => x[1]));
   $('requests').replaceChildren(...Object.entries(requests || {}).map(([id, nick]) => {
     const row = document.createElement('div'), text = document.createElement('span');
     row.className = 'row';
@@ -195,56 +197,171 @@ async function refresh() {
   }));
   draw();
 }
+let groups = {}, typeStream, typeTimer, lastTyped = 0;
+const names = {}, media = {};
+const chatPath = id => groups[id] ? 'gchats/' + id : 'chats/' + pair(id);
+function entry(id, name, note, color, state, photo) {
+  const b = document.createElement('button'), av = document.createElement('span'), text = document.createElement('span'), sub = document.createElement('small');
+  b.className = 'friend' + (id === open ? ' sel' : '');
+  paint(av, name, color, state, photo);
+  text.className = 'grow';
+  text.textContent = name;
+  sub.textContent = note;
+  text.append(sub);
+  b.append(av, text);
+  b.onclick = () => openChat(id).catch(fail);
+  return b;
+}
 function draw() {
-  const q = $('search').value.toLowerCase();
-  const order = { online: 0, busy: 1, offline: 2 };
-  $('flist').replaceChildren(...Object.entries(friends)
-    .filter(([, f]) => (f.name + f.nick).toLowerCase().includes(q))
-    .sort((a, b) => order[a[1].state] - order[b[1].state])
-    .map(([id, f]) => {
-      const b = document.createElement('button'), av = document.createElement('span'), text = document.createElement('span'), sub = document.createElement('small');
-      b.className = 'friend' + (id === open ? ' sel' : '');
-      paint(av, f.name, f.color, f.state, f.photo);
-      text.className = 'grow';
-      text.textContent = f.name;
-      sub.textContent = f.state;
-      text.append(sub);
-      b.append(av, text);
-      b.onclick = () => openChat(id);
-      return b;
-    }));
-  const f = friends[open];
-  if (open && !f) { open = null; chatStream?.close(); $('log').replaceChildren(); }
-  $('empty').hidden = !!f;
-  $('head').hidden = $('chat').hidden = !f;
-  if (f) { $('fname').textContent = f.name; $('fabout').textContent = f.about || '@' + f.nick; }
+  const q = $('search').value.toLowerCase(), order = { online: 0, busy: 1, offline: 2 };
+  $('flist').replaceChildren(
+    ...Object.entries(groups).filter(([, g]) => g.name.toLowerCase().includes(q))
+      .map(([id, g]) => entry(id, g.name, '👥 group', '', '')),
+    ...Object.entries(friends).filter(([, f]) => (f.name + f.nick).toLowerCase().includes(q))
+      .sort((x, y) => order[x[1].state] - order[y[1].state])
+      .map(([id, f]) => entry(id, f.name, f.state, f.color, f.state, f.photo)));
+  const f = friends[open], g = groups[open];
+  if (open && !f && !g) { open = null; chatStream?.close(); typeStream?.close(); $('log').replaceChildren(); }
+  $('empty').hidden = !!(f || g);
+  $('head').hidden = $('chat').hidden = !(f || g);
+  $('call').hidden = $('vcall').hidden = !f;
+  if (f || g) { $('fname').textContent = (f || g).name; $('fabout').textContent = f ? f.about || '@' + f.nick : Object.keys(g.members || {}).length + ' members'; }
 }
 $('search').oninput = draw;
+async function bubble(path, m) {
+  const d = document.createElement('div'), who = document.createElement('b');
+  names[m.from] ??= (await db('GET', 'profiles/' + m.from))?.name || friends[m.from]?.nick || 'Member';
+  d.className = m.from === user.uid ? 'msg own' : 'msg';
+  who.textContent = m.from === user.uid ? 'You' : names[m.from];
+  d.append(who, document.createElement('br'), String(m.text));
+  if (m.media) {
+    const src = media[m.media] ??= await db('GET', `media/${path}/${m.media}`);
+    if (/^data:(image\/(jpeg|png|gif|webp)|video\/(mp4|webm));base64,/.test(src)) {
+      const el = document.createElement(src.startsWith('data:video') ? 'video' : 'img');
+      el.src = src;
+      el.controls = true;
+      d.append(el);
+    }
+  }
+  return d;
+}
 async function openChat(id) {
   open = id;
   chatStream?.close();
+  typeStream?.close();
+  $('typing').hidden = true;
   $('log').replaceChildren();
   draw();
-  const query = '&orderBy=%22%24key%22&limitToLast=50';
-  const stream = await watch('chats/' + pair(id), async () => {
-    const all = await db('GET', 'chats/' + pair(id), undefined, query);
-    if (open !== id) return;
-    $('log').replaceChildren(...Object.keys(all || {}).sort().map(k => {
-      const d = document.createElement('div'), who = document.createElement('b');
-      who.textContent = (all[k].from === user.uid ? 'You' : friends[id]?.name) + ': ';
-      d.append(who, String(all[k].text));
-      return d;
-    }));
+  const path = chatPath(id), query = '&orderBy=%22%24key%22&limitToLast=40';
+  let version = 0;
+  const stream = await watch(path, async () => {
+    const v = ++version, all = await db('GET', path, undefined, query) || {};
+    const rows = await Promise.all(Object.keys(all).sort().map(k => bubble(path, all[k])));
+    if (open !== id || v !== version) return;
+    $('log').replaceChildren(...rows);
     $('log').scrollTop = $('log').scrollHeight;
   }, query);
-  if (open === id) chatStream = stream; else stream.close();
+  const typing = await watch('typing/' + path, async () => {
+    const t = await db('GET', 'typing/' + path) || {};
+    if (open !== id) return;
+    $('typing').hidden = !Object.entries(t).some(([u, at]) => u !== user.uid && now() - at < 4000);
+    clearTimeout(typeTimer);
+    typeTimer = setTimeout(() => $('typing').hidden = true, 4000);
+  });
+  if (open === id) { chatStream = stream; typeStream = typing; } else { stream.close(); typing.close(); }
 }
+$('msg').oninput = () => {
+  if (Date.now() - lastTyped < 2500) return;
+  lastTyped = Date.now();
+  db('PUT', `typing/${chatPath(open)}/${user.uid}`, { '.sv': 'timestamp' }).catch(() => {});
+};
 $('chat').onsubmit = e => {
   e.preventDefault();
   const text = $('msg').value.trim();
   if (!text || !open) return;
   $('msg').value = '';
-  db('POST', 'chats/' + pair(open), { from: user.uid, text }).catch(fail);
+  $('emojis').hidden = true;
+  db('POST', chatPath(open), { from: user.uid, text }).catch(fail);
+};
+$('emojis').replaceChildren(...[...'😀😂🤣😊😍😎🤔😴😭😡🥳🤯👍👎👏🙏💪👀🔥💯🎮🏆💀❤'].map(x => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = x;
+  b.onclick = () => { $('msg').value += x; $('msg').focus(); };
+  return b;
+}));
+$('emoji').onclick = () => $('emojis').hidden = !$('emojis').hidden;
+const dataUrl = file => new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(file); });
+$('file').onchange = async () => {
+  const file = $('file').files[0], id = open;
+  $('file').value = '';
+  if (!file || !id) return;
+  try {
+    const still = /^image\/(jpeg|png|webp)$/.test(file.type);
+    if (!still && !/^(image\/gif|video\/(mp4|webm))$/.test(file.type)) return say('Use a picture, GIF, MP4 or WebM.');
+    if (!still && file.size > 2e6) return say('GIFs and videos must be under 2 MB.');
+    say('Sending…');
+    const src = still ? await shrink(file, 1280) : await dataUrl(file), path = chatPath(id);
+    const saved = await db('POST', `media/${path}`, src);
+    await db('POST', path, { from: user.uid, text: '', media: saved.name });
+    say('');
+  } catch (err) { fail(err); }
+};
+$('newgroup').onclick = () => {
+  $('members').replaceChildren(...Object.entries(friends).map(([id, f]) => {
+    const label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = id;
+    label.append(box, ' ' + f.name);
+    return label;
+  }));
+  $('gdlg').showModal();
+};
+$('gclose').onclick = () => $('gdlg').close();
+$('gform').onsubmit = async e => {
+  e.preventDefault();
+  const ids = [user.uid, ...[...$('members').querySelectorAll(':checked')].map(x => x.value)];
+  const gid = crypto.randomUUID();
+  try {
+    await db('PUT', 'groups/' + gid, { name: $('gname').value.trim(), owner: user.uid, members: Object.fromEntries(ids.map(i => [i, true])) });
+    await db('PATCH', '', Object.fromEntries(ids.map(i => [`userGroups/${i}/${gid}`, true])));
+    $('gdlg').close();
+    $('gform').reset();
+    await refresh();
+  } catch (err) { $('gdlg').close(); fail(err); }
+};
+
+// Camera and screen sharing
+async function share(kind) {
+  const c = call;
+  if (!c?.peer) return say('Wait until the call connects.');
+  const same = c.kind === kind;
+  if (c.video) {
+    c.video.getTracks().forEach(t => t.stop());
+    c.room.removeStream(c.video, { target: c.peer });
+    c.video = c.kind = null;
+    c.vid.send(false, { target: c.peer });
+  }
+  if (same) return;
+  try {
+    const v = kind === 'cam'
+      ? await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360, frameRate: 24 } })
+      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 } });
+    if (call !== c) return v.getTracks().forEach(t => t.stop());
+    c.video = v;
+    c.kind = kind;
+    c.room.addStream(v, { target: c.peer });
+    c.vid.send(true, { target: c.peer });
+  } catch { say(kind === 'cam' ? 'No camera available.' : 'Screen sharing was cancelled.'); }
+}
+$('cambtn').onclick = () => share('cam');
+$('screen').onclick = () => share('screen');
+$('ringtest').onclick = () => beep();
+$('ringfile').onchange = async () => {
+  const file = $('ringfile').files[0];
+  if (!file || file.size > 1e6) return say('Choose a sound under 1 MB.');
+  localStorage.setItem('ringfile', await dataUrl(file));
+  $('ringtone').value = 'custom';
 };
 $('add').onsubmit = async e => {
   e.preventDefault();
@@ -258,15 +375,15 @@ $('add').onsubmit = async e => {
     say('Friend request sent.');
   } catch (err) { fail(err); }
 };
-$('remove').onclick = () => confirm('Remove this friend?') &&
-  db('PATCH', '', { [`friends/${user.uid}/${open}`]: null, [`friends/${open}/${user.uid}`]: null }).then(refresh).catch(fail);
+$('remove').onclick = () => confirm(groups[open] ? 'Leave this group?' : 'Remove this friend?') &&
+  db('PATCH', '', groups[open] ? { [`groups/${open}/members/${user.uid}`]: null, [`userGroups/${user.uid}/${open}`]: null } : { [`friends/${user.uid}/${open}`]: null, [`friends/${open}/${user.uid}`]: null }).then(refresh).catch(fail);
 $('state').onchange = () => { localStorage.setItem('state', $('state').value); showMe(); beat().catch(fail); };
 
 // Calls: an invite goes through Firebase, then voice flows directly.
 const live = () => $('ptt').checked ? held : !muted;
 function apply() {
   call?.mic.getAudioTracks().forEach(t => t.enabled = live());
-  $('mute').textContent = $('ptt').checked ? (held ? 'Talking' : 'Hold Space') : muted ? 'Unmute' : 'Mute';
+  $('mute').textContent = $('ptt').checked ? (held ? '🎙️ Talking' : '🎙️ Hold Space') : muted ? '🔇 Unmute' : '🎤 Mute';
 }
 async function start(code, name) {
   const mic = await navigator.mediaDevices.getUserMedia({ audio: {
@@ -276,6 +393,7 @@ async function start(code, name) {
   const room = joinRoom({ appId: 'squadline-voice-v2', password: code }, code);
   const mine = call = { room, mic, audio: new Audio() };
   muted = false;
+  $('callbar').classList.add('pulse');
   $('callbar').hidden = false;
   $('callinfo').textContent = 'Calling ' + name;
   apply();
@@ -283,13 +401,19 @@ async function start(code, name) {
     clearTimeout(mine.timeout);
     $('callinfo').textContent = 'In call with ' + name;
     room.addStream(mic, { target: peerId });
-    const limit = () => room.getPeers()[peerId]?.connection?.getSenders().forEach(s => {
+    const limit = () => room.getPeers()[peerId]?.connection?.getSenders().filter(s => s.track?.kind === 'audio').forEach(s => {
       const p = s.getParameters();
       if (p.encodings?.[0]) { p.encodings[0].maxBitrate = bitrate; s.setParameters(p).catch(() => {}); }
     });
     setTimeout(limit, 2000);
+    mine.peer = peerId;
+    $('callbar').classList.remove('pulse');
+    if (mine.wantCam) share('cam');
   });
+  mine.vid = room.makeAction('vid');
+  mine.vid.onMessage(on => { $('video').hidden = !on; });
   room.onPeerStream(stream => {
+    if (stream.getVideoTracks().length) { $('video').srcObject = stream; $('video').hidden = false; return; }
     mine.audio.srcObject = stream;
     mine.audio.volume = +$('volume').value;
     mine.audio.setSinkId?.($('speaker').value).catch(() => {});
@@ -305,12 +429,19 @@ function hangUp(message = '') {
   clearTimeout(c.timeout);
   c.mic.getTracks().forEach(t => t.stop());
   c.audio.srcObject = null;
+  c.video?.getTracks().forEach(t => t.stop());
+  $('video').hidden = true;
+  $('video').srcObject = null;
   c.room.leave();
   if (c.to) db('DELETE', 'calls/' + c.to).catch(() => {});
   $('callbar').hidden = true;
   say(message);
 }
+let cam = false;
+$('vcall').onclick = () => { cam = true; $('call').onclick(); };
 $('call').onclick = async () => {
+  const wantCam = cam;
+  cam = false;
   if (call) return say('Hang up first.');
   const id = open, f = friends[id];
   if (f.state !== 'online') return say(f.name + ' is not available.');
@@ -319,17 +450,30 @@ $('call').onclick = async () => {
     await db('PUT', 'calls/' + id, { from: user.uid, code, at: { '.sv': 'timestamp' } });
     await start(code, f.name);
     call.to = id;
+    call.wantCam = wantCam;
   } catch { say('Could not start the call. They may be in another one.'); }
 };
 let tone;
 function stopRing() { clearInterval(tone); clearTimeout(ringing?.timeout); ringing = null; $('ring').hidden = true; }
+const tones = { classic: [660, 880], chime: [523, 659, 784], retro: [220, 440, 220] };
 function beep() {
-  const ctx = new AudioContext(), o = ctx.createOscillator(), g = ctx.createGain();
-  g.gain.value = 0.08;
-  o.connect(g).connect(ctx.destination);
-  o.start();
-  o.stop(ctx.currentTime + 0.3);
-  o.onended = () => ctx.close();
+  const own = localStorage.getItem('ringfile');
+  if ($('ringtone').value === 'custom' && own) {
+    const x = new Audio(own);
+    x.play().catch(() => {});
+    return setTimeout(() => x.pause(), 1400);
+  }
+  const ctx = new AudioContext();
+  (tones[$('ringtone').value] || tones.classic).forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = $('ringtone').value === 'retro' ? 'square' : 'sine';
+    o.frequency.value = f;
+    g.gain.value = 0.07;
+    o.connect(g).connect(ctx.destination);
+    o.start(ctx.currentTime + i * 0.2);
+    o.stop(ctx.currentTime + i * 0.2 + 0.18);
+  });
+  setTimeout(() => ctx.close(), 1000);
 }
 async function incoming() {
   const c = await db('GET', 'calls/' + user.uid);
@@ -356,7 +500,7 @@ addEventListener('keyup', e => { if (e.code === 'Space') { held = false; apply()
 addEventListener('blur', () => { held = false; apply(); });
 
 // Settings and account
-const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound'];
+const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone'];
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem('prefs')) || {}; } catch {}
 const key = id => $(id).type === 'checkbox' ? 'checked' : 'value';
