@@ -239,7 +239,13 @@ async function bubble(path, m) {
   answer.textContent = '↩';
   answer.title = 'Reply';
   answer.onclick = () => setReply({ name: names[m.from], text: (m.text || '📎 Attachment').slice(0, 80) });
-  d.append(who, answer, document.createElement('br'));
+  const av = document.createElement('span'), when = document.createElement('time');
+  const mine = m.from === user.uid, f = friends[m.from];
+  paint(av, names[m.from], mine ? profile.color : f?.color, '', mine ? profile.photo : f?.photo);
+  av.classList.add('mini');
+  if (m.at) when.textContent = new Date(m.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  d.prepend(av);
+  d.append(who, when, answer, document.createElement('br'));
   if (m.reply) {
     const q = document.createElement('blockquote');
     q.textContent = `${m.reply.name}: ${m.reply.text}`;
@@ -295,7 +301,7 @@ $('chat').onsubmit = e => {
   if (!text || !open) return;
   $('msg').value = '';
   $('emojis').hidden = true;
-  db('POST', chatPath(open), { from: user.uid, text, ...(reply && { reply }) }).catch(fail);
+  db('POST', chatPath(open), { from: user.uid, at: { '.sv': 'timestamp' }, text, ...(reply && { reply }) }).catch(fail);
   setReply(null);
 };
 $('emojis').replaceChildren(...[...'😀😂🤣😊😍😎🤔😴😭😡🥳🤯👍👎👏🙏💪👀🔥💯🎮🏆💀❤'].map(x => {
@@ -477,25 +483,36 @@ $('call').onclick = async () => {
 };
 let tone;
 function stopRing() { clearInterval(tone); clearTimeout(ringing?.timeout); ringing = null; $('ring').hidden = true; }
-const tones = { classic: [660, 880], chime: [523, 659, 784], retro: [220, 440, 220] };
+const tones = {
+  classic: [[880, 0], [1109, .14], [880, .28], [1109, .42], [880, .9], [1109, 1.04]],
+  marimba: [[659, 0], [784, .15], [988, .3], [1319, .45], [988, .7], [784, .85]],
+  crystal: [[1047, 0], [1568, .22], [2093, .44], [1568, .8]],
+  pulse: [[440, 0], [440, .25], [554, .7], [554, .95]],
+  arcade: [[523, 0], [659, .09], [784, .18], [1047, .27], [784, .45], [1047, .54]],
+  calm: [[392, 0], [494, .35], [587, .7]]
+};
 function beep() {
-  const own = localStorage.getItem('ringfile');
-  if ($('ringtone').value === 'custom' && own) {
+  const name = $('ringtone').value, level = +$('ringvol').value, own = localStorage.getItem('ringfile');
+  if (name === 'custom' && own) {
     const x = new Audio(own);
+    x.volume = level;
     x.play().catch(() => {});
-    return setTimeout(() => x.pause(), 1400);
+    return setTimeout(() => x.pause(), 2100);
   }
   const ctx = new AudioContext();
-  (tones[$('ringtone').value] || tones.classic).forEach((f, i) => {
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = $('ringtone').value === 'retro' ? 'square' : 'sine';
-    o.frequency.value = f;
-    g.gain.value = 0.07;
-    o.connect(g).connect(ctx.destination);
-    o.start(ctx.currentTime + i * 0.2);
-    o.stop(ctx.currentTime + i * 0.2 + 0.18);
-  });
-  setTimeout(() => ctx.close(), 1000);
+  for (const [freq, at] of tones[name] || tones.classic)
+    for (const [mult, part] of [[1, 1], [2, .25]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + at;
+      o.type = name === 'arcade' ? 'square' : name === 'pulse' ? 'triangle' : 'sine';
+      o.frequency.value = freq * mult;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * part * (name === 'arcade' ? .12 : .3)), t + .02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + .5);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + .55);
+    }
+  setTimeout(() => ctx.close(), 2100);
 }
 async function incoming() {
   const c = await db('GET', 'calls/' + user.uid);
@@ -505,7 +522,7 @@ async function incoming() {
   ringing = { ...c, name: f.name, timeout: setTimeout(stopRing, 30000 - age) };
   $('ring').hidden = false;
   $('caller').textContent = f.name + ' is calling';
-  if ($('sound').checked) { beep(); tone = setInterval(beep, 1500); }
+  if ($('sound').checked) { beep(); tone = setInterval(beep, 2300); }
   if ($('notify').checked) new Notification('Squadline', { body: f.name + ' is calling', silent: true });
 }
 $('accept').onclick = () => {
@@ -522,7 +539,7 @@ addEventListener('keyup', e => { if (e.code === 'Space') { held = false; apply()
 addEventListener('blur', () => { held = false; apply(); });
 
 // Settings and account
-const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone', 'vquality', 'showgame', 'games'];
+const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone', 'vquality', 'showgame', 'games', 'ringvol'];
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem('prefs')) || {}; } catch {}
 const key = id => $(id).type === 'checkbox' ? 'checked' : 'value';
@@ -671,7 +688,7 @@ $('noreply').onclick = () => setReply(null);
 async function sendMedia(src, id) {
   const path = chatPath(id);
   const saved = await db('POST', `media/${path}`, src);
-  await db('POST', path, { from: user.uid, text: '', media: saved.name, ...(reply && { reply }) });
+  await db('POST', path, { from: user.uid, at: { '.sv': 'timestamp' }, text: '', media: saved.name, ...(reply && { reply }) });
   setReply(null);
   say('');
 }
@@ -707,13 +724,35 @@ function load(img, turn) {
 }
 function edit(src, id) {
   target = id;
+  history = [];
+  $('caption').value = '';
   original = new Image();
   original.onload = () => { $('bright').value = $('contrast').value = 1; $('filter').value = ''; load(original); $('editor').showModal(); };
   original.src = src;
 }
 let last = null;
 const point = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height]; };
-canvas.onpointerdown = e => { last = point(e); };
+let history = [];
+canvas.onpointerdown = e => {
+  const copy = document.createElement('canvas');
+  copy.width = work.width;
+  copy.height = work.height;
+  copy.getContext('2d').drawImage(work, 0, 0);
+  history = [...history.slice(-9), copy];
+  const text = $('caption').value.trim();
+  if (!text) return void (last = point(e));
+  const g = work.getContext('2d');
+  g.font = `bold ${Math.round(work.width / 16)}px "Segoe UI", sans-serif`;
+  g.textAlign = 'center';
+  g.lineWidth = work.width / 120;
+  g.strokeStyle = '#000';
+  g.fillStyle = $('ink').value;
+  g.strokeText(text, ...point(e));
+  g.fillText(text, ...point(e));
+  $('caption').value = '';
+  render();
+};
+$('undo').onclick = () => { if (history.length) { work = history.pop(); render(); } };
 canvas.onpointerup = canvas.onpointerleave = () => { if (last) { last = null; render(); } };
 canvas.onpointermove = e => {
   if (!last) return;
@@ -752,3 +791,20 @@ $('tabs').replaceChildren(...pages.map((page, i) => {
   if (!i) setTimeout(b.onclick);
   return b;
 }));
+
+// Download, paste and drag-and-drop pictures
+$('zsave').onclick = () => {
+  const link = document.createElement('a');
+  link.href = $('zimg').src;
+  link.download = 'squadline-photo.' + (link.href.slice(11).split(';')[0] || 'jpg');
+  link.click();
+};
+async function takePicture(file) {
+  if (!open || !/^image\/(jpeg|png|webp)$/.test(file?.type)) return;
+  try { edit(await shrink(file, 1920), open); } catch { say('Could not use that picture.'); }
+}
+addEventListener('paste', e => takePicture(e.clipboardData.files[0]));
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); takePicture(e.dataTransfer.files[0]); });
+$('reqbtn').onclick = () => $('rdlg').showModal();
+$('rclose').onclick = () => $('rdlg').close();
