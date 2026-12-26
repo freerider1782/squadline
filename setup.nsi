@@ -16,6 +16,8 @@ Function .onInit
   install:
 FunctionEnd
 Section
+  IfSilent 0 +2
+  Sleep 4000
   SetOutPath "$INSTDIR"
   File /r "dist/Squadline-win32-x64/*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

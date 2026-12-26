@@ -11,7 +11,7 @@ function slim(sdp) {
   const pt = sdp.match(/a=rtpmap:(\d+) opus/i)?.[1];
   if (!pt) return sdp;
   return sdp.replace(new RegExp(`a=fmtp:${pt} (.*)`),
-    `a=fmtp:${pt} $1;maxaveragebitrate=${bitrate};usedtx=1;stereo=0;useinbandfec=1\r\na=ptime:40`);
+    `a=fmtp:${pt} $1;maxaveragebitrate=${bitrate};usedtx=${bitrate < 20000 ? 1 : 0};stereo=0;useinbandfec=1\r\na=ptime:${bitrate < 20000 ? 40 : 20}`);
 }
 
 // Online accounts through Firebase Authentication. No password is stored on this PC.
@@ -301,7 +301,7 @@ $('file').onchange = async () => {
     if (!still && !/^(image\/gif|video\/(mp4|webm))$/.test(file.type)) return say('Use a picture, GIF, MP4 or WebM.');
     if (!still && file.size > 2e6) return say('GIFs and videos must be under 2 MB.');
     say('Sending…');
-    const src = still ? await shrink(file, 1280) : await dataUrl(file), path = chatPath(id);
+    const src = still ? await shrink(file, 1920) : await dataUrl(file), path = chatPath(id);
     const saved = await db('POST', `media/${path}`, src);
     await db('POST', path, { from: user.uid, text: '', media: saved.name });
     say('');
@@ -345,8 +345,9 @@ async function share(kind) {
   if (same) return;
   try {
     const v = kind === 'cam'
-      ? await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360, frameRate: 24 } })
-      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 } });
+      ? await navigator.mediaDevices.getUserMedia({ video: $('vquality').value === 'hd' ? { width: 1280, height: 720, frameRate: 30 } : { width: 640, height: 360, frameRate: 24 } })
+      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: $('vquality').value === 'hd' ? 30 : 15 } });
+    if (kind === 'screen') v.getVideoTracks()[0].contentHint = 'detail';
     if (call !== c) return v.getTracks().forEach(t => t.stop());
     c.video = v;
     c.kind = kind;
@@ -387,7 +388,7 @@ function apply() {
 }
 async function start(code, name) {
   const mic = await navigator.mediaDevices.getUserMedia({ audio: {
-    deviceId: $('mic').value ? { ideal: $('mic').value } : undefined, channelCount: 1,
+    deviceId: $('mic').value ? { ideal: $('mic').value } : undefined, channelCount: 1, sampleRate: 48000,
     noiseSuppression: $('noise').checked, echoCancellation: $('echo').checked, autoGainControl: $('gain').checked } });
   bitrate = +$('quality').value;
   const room = joinRoom({ appId: 'squadline-voice-v2', password: code }, code);
@@ -500,7 +501,7 @@ addEventListener('keyup', e => { if (e.code === 'Space') { held = false; apply()
 addEventListener('blur', () => { held = false; apply(); });
 
 // Settings and account
-const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone'];
+const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone', 'vquality'];
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem('prefs')) || {}; } catch {}
 const key = id => $(id).type === 'checkbox' ? 'checked' : 'value';
@@ -510,6 +511,7 @@ async function loadSettings() {
     $(id).replaceChildren(new Option('System default', ''), ...devices.filter(d => d.kind === kind && d.deviceId !== 'default')
       .map((d, i) => new Option(d.label || `Device ${i + 1}`, d.deviceId)));
   saved_ids.forEach(id => { if (prefs[id] !== undefined) $(id)[key(id)] = prefs[id]; });
+  if (!$('quality').value) $('quality').value = '32000';
 }
 loadSettings();
 $('gear').onclick = async () => {
@@ -560,7 +562,7 @@ async function shrink(file, size, square) {
   const g = c.getContext('2d');
   if (square) g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
   else g.drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.75);
+  return c.toDataURL('image/jpeg', size > 500 ? 0.88 : 0.8);
 }
 $('photo').onchange = async () => {
   try {
