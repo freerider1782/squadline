@@ -257,6 +257,8 @@ async function bubble(path, m) {
   const mine = m.from === user.uid, f = friends[m.from];
   paint(av, names[m.from], mine ? profile.color : f?.color, '', mine ? profile.photo : f?.photo);
   av.classList.add('mini');
+  av.title = 'View profile';
+  av.onclick = () => showProfile(m.from).catch(fail);
   if (m.at) when.textContent = new Date(m.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   d.prepend(av);
   d.append(who, when, answer, document.createElement('br'));
@@ -330,13 +332,25 @@ $('chat').onsubmit = e => {
   db('POST', chatPath(open), { from: user.uid, at: { '.sv': 'timestamp' }, text, ...(reply && { reply }) }).then(ping(open)).catch(fail);
   setReply(null);
 };
-$('emojis').replaceChildren(...[...'😀😂🤣😊😍😎🤔😴😭😡🥳🤯👍👎👏🙏💪👀🔥💯🎮🏆💀❤'].map(x => {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.textContent = x;
-  b.onclick = () => { $('msg').value += x; $('msg').focus(); };
-  return b;
-}));
+const sets = {
+  '😀': '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 🤗 🤭 🤫 🤔 😐 😏 🙄 😬 😴 🤤 😷 🤒 🤯 🥳 😎 🤓 😕 😮 😳 🥺 😢 😭 😱 😤 😡 🤬 💀 🤡 👻 👽 🤖',
+  '👍': '👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ✋ 👋 👏 🙌 🤝 🙏 💪 👀 🧠 🫡 🫠 🤷',
+  '🎮': '🎮 🕹️ 🎧 🎯 🏆 🥇 ⚔️ 🛡️ 🔫 💣 🧨 🐉 🚗 ⚽ 🏀 🎲 ♟️ 🎉 🔥 💯 ⚡ 💥 ✨ 🚀',
+  '❤️': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 🍕 🍔 🍟 🌮 🍿 ☕ 🥤 🍺 🐶 🐱 🦊 🐸 🌙 ⭐'
+};
+function showSet(key) {
+  const button = (x, action) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = x;
+    b.onclick = action;
+    return b;
+  };
+  const nav = document.createElement('nav');
+  nav.append(...Object.keys(sets).map(k => button(k, () => showSet(k))));
+  $('emojis').replaceChildren(nav, ...sets[key].split(' ').map(x => button(x, () => { $('msg').value += x; $('msg').focus(); })));
+}
+showSet('😀');
 $('emoji').onclick = () => $('emojis').hidden = !$('emojis').hidden;
 const dataUrl = file => new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(file); });
 $('file').onchange = async () => {
@@ -436,15 +450,16 @@ $('state').onchange = () => { localStorage.setItem('state', $('state').value); s
 const live = () => $('ptt').checked ? held : !muted;
 function apply() {
   call?.mic.getAudioTracks().forEach(t => t.enabled = live());
-  $('mute').textContent = $('ptt').checked ? (held ? '🎙️ Talking' : '🎙️ Hold Space') : muted ? '🔇 Unmute' : '🎤 Mute';
+  label('mute', muted && !$('ptt').checked ? 'micoff' : 'mic', $('ptt').checked ? (held ? 'Talking' : 'Hold Space') : muted ? 'Unmute' : 'Mute');
 }
 async function start(code, name) {
-  const mic = await navigator.mediaDevices.getUserMedia({ audio: {
+  const raw = await navigator.mediaDevices.getUserMedia({ audio: {
     deviceId: $('mic').value ? { ideal: $('mic').value } : undefined, channelCount: 1, sampleRate: 48000,
     noiseSuppression: $('noise').checked, echoCancellation: $('echo').checked, autoGainControl: $('gain').checked } });
+  const chain = processMic(raw), mic = chain.stream;
   bitrate = +$('quality').value;
   const room = joinRoom({ appId: 'squadline-voice-v2', password: code }, code);
-  const mine = call = { room, mic, audio: new Audio() };
+  const mine = call = { room, mic, clean: chain.stop, audio: new Audio() };
   muted = false;
   $('callbar').classList.add('pulse');
   $('callbar').hidden = false;
@@ -489,7 +504,7 @@ function hangUp(message = '') {
   $('self').hidden = true;
   $('self').srcObject = null;
   clearTimeout(c.timeout);
-  c.mic.getTracks().forEach(t => t.stop());
+  c.clean();
   c.audio.srcObject = null;
   c.video?.getTracks().forEach(t => t.stop());
   $('video').hidden = true;
@@ -573,7 +588,7 @@ addEventListener('keyup', e => { if (e.code === 'Space') { held = false; apply()
 addEventListener('blur', () => { held = false; apply(); });
 
 // Settings and account
-const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone', 'vquality', 'showgame', 'games', 'ringvol'];
+const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone', 'vquality', 'showgame', 'games', 'ringvol', 'micgain', 'gate'];
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem('prefs')) || {}; } catch {}
 const key = id => $(id).type === 'checkbox' ? 'checked' : 'value';
@@ -876,3 +891,89 @@ async function inbox() {
   }
   inboxSeen = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v.at]));
 }
+
+// Icons
+const shapes = {
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
+  micoff: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3M4 4l16 16"/>',
+  video: '<rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 10l6-3v10l-6-3"/>',
+  screen: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  phone: '<path d="M5 4h4l2 5-3 2a12 12 0 005 5l2-3 5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2"/>',
+  gear: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0112 0M16 5a3 3 0 010 6M17 14a6 6 0 014 6"/>',
+  userplus: '<circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0114 0M19 8v6M16 11h6"/>',
+  inbox: '<path d="M3 13l3-8h12l3 8v6H3zM3 13h5l2 3h4l2-3h5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>',
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14q4 4 8 0M9 9v1M15 9v1"/>',
+  clip: '<path d="M20 11l-8 8a5 5 0 01-7-7l9-9a3.5 3.5 0 015 5l-9 9a2 2 0 01-3-3l8-8"/>',
+  send: '<path d="M3 11l18-8-8 18-2-8z"/>'
+};
+const svg = name => `<svg class="ico" viewBox="0 0 24 24">${shapes[name]}</svg>`;
+function label(id, name, text = '') { $(id).innerHTML = svg(name) + (text && `<span>${text}</span>`); }
+[['gear', 'gear'], ['newgroup', 'users'], ['addbtn', 'userplus', 'Add friend'], ['accept', 'phone', 'Answer'], ['decline', 'phone', 'Decline'],
+  ['cambtn', 'video', 'Camera'], ['screen', 'screen', 'Share'], ['hang', 'phone', 'Hang up'], ['call', 'phone', 'Call'], ['vcall', 'video', 'Video'],
+  ['remove', 'trash'], ['emoji', 'smile'], ['sendbtn', 'send']].forEach(x => label(...x));
+label('mute', 'mic', 'Mute');
+label('reqbtn', 'inbox', 'Friend requests');
+$('reqbtn').insertAdjacentHTML('beforeend', '<b id="badge"></b>');
+$('attach').firstChild.replaceWith(document.createRange().createContextualFragment(svg('clip')));
+
+// Profiles
+async function showProfile(id) {
+  const p = id === user.uid ? profile : await db('GET', 'profiles/' + id) || {}, f = friends[id];
+  const name = p.name || f?.nick || 'Member';
+  paint($('pav'), name, p.color, '', await photoOf(id, p.pv));
+  $('pname').textContent = name;
+  $('pnick').textContent = id === user.uid ? '@' + user.nick : f ? '@' + f.nick : 'Not in your friends';
+  $('pabout').textContent = p.about || 'No description yet.';
+  $('pgame').textContent = f?.game ? `Playing ${f.game} for ${ago(f.since)}` : f ? f.state : '';
+  $('pdlg').showModal();
+}
+$('pclose').onclick = () => $('pdlg').close();
+$('fname').onclick = () => friends[open] && showProfile(open).catch(fail);
+$('video').ondblclick = () => document.fullscreenElement ? document.exitFullscreen() : $('video').requestFullscreen();
+
+// Microphone processing: rumble filter, mic volume and a noise gate.
+function processMic(raw) {
+  const ctx = new AudioContext({ sampleRate: 48000 });
+  const source = ctx.createMediaStreamSource(raw), low = ctx.createBiquadFilter(), gain = ctx.createGain();
+  const meter = ctx.createAnalyser(), gate = ctx.createGain(), out = ctx.createMediaStreamDestination();
+  low.type = 'highpass';
+  low.frequency.value = 90;
+  source.connect(low).connect(gain).connect(meter);
+  meter.connect(gate).connect(out);
+  const data = new Float32Array(meter.fftSize = 1024);
+  let openUntil = 0;
+  const timer = setInterval(() => {
+    gain.gain.value = +$('micgain').value;
+    meter.getFloatTimeDomainData(data);
+    const db = 10 * Math.log10(data.reduce((sum, x) => sum + x * x, 0) / data.length + 1e-10);
+    const level = Math.max(0, Math.min(100, (db + 70) * 2)), limit = +$('gate').value;
+    if (!limit || level > limit) openUntil = Date.now() + 350;
+    gate.gain.setTargetAtTime(Date.now() < openUntil ? 1 : 0, ctx.currentTime, 0.015);
+    $('level').value = level;
+  }, 20);
+  return { stream: out.stream, stop() { clearInterval(timer); raw.getTracks().forEach(t => t.stop()); ctx.close(); $('level').value = 0; } };
+}
+let test = null;
+function stopTest() {
+  if (!test) return;
+  test.player.srcObject = null;
+  test.chain.stop();
+  test = null;
+  $('mictest').textContent = 'Test microphone';
+}
+$('mictest').onclick = async () => {
+  if (test) return stopTest();
+  try {
+    const raw = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: $('mic').value ? { ideal: $('mic').value } : undefined,
+      noiseSuppression: $('noise').checked, echoCancellation: $('echo').checked, autoGainControl: $('gain').checked } });
+    const chain = processMic(raw), player = new Audio();
+    player.srcObject = chain.stream;
+    player.setSinkId?.($('speaker').value).catch(() => {});
+    player.play();
+    test = { chain, player };
+    $('mictest').textContent = 'Stop test';
+  } catch { say('Could not open the microphone.'); }
+};
+$('dlg').addEventListener('close', stopTest);
