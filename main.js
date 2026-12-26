@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { execFile } = require('child_process');
 const path = require('path');
 const { spawn } = require('child_process');
 const { createHash } = require('crypto');
@@ -17,6 +18,8 @@ app.whenReady().then(() => {
   win.loadFile('index.html');
   win.webContents.once('did-finish-load', () => {
     checkUpdate(win);
+    scan(win);
+    setInterval(() => scan(win), 20000);
     setInterval(() => checkUpdate(win), 30 * 60000);
   });
   globalShortcut.register('CommandOrControl+Shift+M',
@@ -53,4 +56,13 @@ async function checkUpdate(win) {
     offering = false;
     win.webContents.executeJavaScript("document.getElementById('update')?.remove()").catch(() => {});
   }
+}
+
+// Lists running program names so the page can recognise games.
+function scan(win) {
+  execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 4e6 }, (error, out) => {
+    if (error || win.isDestroyed()) return;
+    const names = out.split('\n').map(row => row.split('","')[0].replace(/^"/, '').toLowerCase());
+    win.webContents.executeJavaScript(`window.setProcesses?.(${JSON.stringify(names)})`).catch(() => {});
+  });
 }

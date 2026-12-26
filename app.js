@@ -136,7 +136,7 @@ function showMe() {
 }
 async function beat() {
   const sent = Date.now();
-  const r = await db('PUT', 'status/' + user.uid, { state: $('state').value, at: { '.sv': 'timestamp' } });
+  const r = await db('PUT', 'status/' + user.uid, { state: $('state').value, at: { '.sv': 'timestamp' }, ...(game && $('showgame').checked && $('state').value !== 'offline' && game) });
   skew = r.at - sent;
 }
 async function enter(nick) {
@@ -174,7 +174,7 @@ async function refresh() {
   const entries = await Promise.all(Object.entries(list || {}).map(async ([id, nick]) => {
     const [p, s] = await Promise.all([db('GET', 'profiles/' + id), db('GET', 'status/' + id)]);
     const state = s && now() - s.at < 75000 ? s.state : 'offline';
-    return [id, { nick, name: p?.name || nick, about: p?.about || '', color: p?.color, photo: await photoOf(id, p?.pv), state }];
+    return [id, { nick, name: p?.name || nick, about: p?.about || '', color: p?.color, photo: await photoOf(id, p?.pv), state, game: state !== 'offline' && s.game, since: s?.since }];
   }));
   friends = Object.fromEntries(entries);
   const mine = await db('GET', 'userGroups/' + user.uid);
@@ -219,13 +219,13 @@ function draw() {
       .map(([id, g]) => entry(id, g.name, '👥 group', '', '')),
     ...Object.entries(friends).filter(([, f]) => (f.name + f.nick).toLowerCase().includes(q))
       .sort((x, y) => order[x[1].state] - order[y[1].state])
-      .map(([id, f]) => entry(id, f.name, f.state, f.color, f.state, f.photo)));
+      .map(([id, f]) => entry(id, f.name, f.game ? `🎮 ${String(f.game).slice(0, 30)} · ${ago(f.since)}` : f.state, f.color, f.state, f.photo)));
   const f = friends[open], g = groups[open];
   if (open && !f && !g) { open = null; chatStream?.close(); typeStream?.close(); $('log').replaceChildren(); }
   $('empty').hidden = !!(f || g);
   $('head').hidden = $('chat').hidden = !(f || g);
   $('call').hidden = $('vcall').hidden = !f;
-  if (f || g) { $('fname').textContent = (f || g).name; $('fabout').textContent = f ? f.about || '@' + f.nick : Object.keys(g.members || {}).length + ' members'; }
+  if (f || g) { $('fname').textContent = (f || g).name; $('fabout').textContent = f?.game ? `🎮 Playing ${f.game} for ${ago(f.since)}` : f ? f.about || '@' + f.nick : Object.keys(g.members || {}).length + ' members'; }
 }
 $('search').oninput = draw;
 async function bubble(path, m) {
@@ -233,13 +233,26 @@ async function bubble(path, m) {
   names[m.from] ??= (await db('GET', 'profiles/' + m.from))?.name || friends[m.from]?.nick || 'Member';
   d.className = m.from === user.uid ? 'msg own' : 'msg';
   who.textContent = m.from === user.uid ? 'You' : names[m.from];
-  d.append(who, document.createElement('br'), String(m.text));
+  const answer = document.createElement('button');
+  answer.type = 'button';
+  answer.className = 'answer';
+  answer.textContent = '↩';
+  answer.title = 'Reply';
+  answer.onclick = () => setReply({ name: names[m.from], text: (m.text || '📎 Attachment').slice(0, 80) });
+  d.append(who, answer, document.createElement('br'));
+  if (m.reply) {
+    const q = document.createElement('blockquote');
+    q.textContent = `${m.reply.name}: ${m.reply.text}`;
+    d.append(q);
+  }
+  d.append(String(m.text));
   if (m.media) {
     const src = media[m.media] ??= await db('GET', `media/${path}/${m.media}`);
     if (/^data:(image\/(jpeg|png|gif|webp)|video\/(mp4|webm));base64,/.test(src)) {
       const el = document.createElement(src.startsWith('data:video') ? 'video' : 'img');
       el.src = src;
       el.controls = true;
+      if (el.tagName === 'IMG') el.onclick = () => zoom(src);
       d.append(el);
     }
   }
@@ -247,6 +260,7 @@ async function bubble(path, m) {
 }
 async function openChat(id) {
   open = id;
+  setReply(null);
   chatStream?.close();
   typeStream?.close();
   $('typing').hidden = true;
@@ -281,7 +295,8 @@ $('chat').onsubmit = e => {
   if (!text || !open) return;
   $('msg').value = '';
   $('emojis').hidden = true;
-  db('POST', chatPath(open), { from: user.uid, text }).catch(fail);
+  db('POST', chatPath(open), { from: user.uid, text, ...(reply && { reply }) }).catch(fail);
+  setReply(null);
 };
 $('emojis').replaceChildren(...[...'😀😂🤣😊😍😎🤔😴😭😡🥳🤯👍👎👏🙏💪👀🔥💯🎮🏆💀❤'].map(x => {
   const b = document.createElement('button');
@@ -301,10 +316,8 @@ $('file').onchange = async () => {
     if (!still && !/^(image\/gif|video\/(mp4|webm))$/.test(file.type)) return say('Use a picture, GIF, MP4 or WebM.');
     if (!still && file.size > 2e6) return say('GIFs and videos must be under 2 MB.');
     say('Sending…');
-    const src = still ? await shrink(file, 1920) : await dataUrl(file), path = chatPath(id);
-    const saved = await db('POST', `media/${path}`, src);
-    await db('POST', path, { from: user.uid, text: '', media: saved.name });
-    say('');
+    if (still) { say(''); return edit(await shrink(file, 1920), id); }
+    await sendMedia(await dataUrl(file), id);
   } catch (err) { fail(err); }
 };
 $('newgroup').onclick = () => {
@@ -353,6 +366,10 @@ async function share(kind) {
     c.kind = kind;
     c.room.addStream(v, { target: c.peer });
     c.vid.send(true, { target: c.peer });
+    setTimeout(() => c.room.getPeers()[c.peer]?.connection?.getSenders().filter(s => s.track?.kind === 'video').forEach(s => {
+      const p = s.getParameters();
+      if (p.encodings?.[0]) { p.encodings[0].maxBitrate = $('vquality').value === 'hd' ? 4e6 : 8e5; s.setParameters(p).catch(() => {}); }
+    }), 1500);
   } catch { say(kind === 'cam' ? 'No camera available.' : 'Screen sharing was cancelled.'); }
 }
 $('cambtn').onclick = () => share('cam');
@@ -397,6 +414,9 @@ async function start(code, name) {
   $('callbar').classList.add('pulse');
   $('callbar').hidden = false;
   $('callinfo').textContent = 'Calling ' + name;
+  const who = Object.values(friends).find(f => f.name === name);
+  paint($('callav'), name, who?.color, '', who?.photo);
+  $('timer').textContent = '';
   apply();
   room.onPeerJoin(({ peerId }) => {
     clearTimeout(mine.timeout);
@@ -408,6 +428,7 @@ async function start(code, name) {
     });
     setTimeout(limit, 2000);
     mine.peer = peerId;
+    mine.since = Date.now();
     $('callbar').classList.remove('pulse');
     if (mine.wantCam) share('cam');
   });
@@ -501,7 +522,7 @@ addEventListener('keyup', e => { if (e.code === 'Space') { held = false; apply()
 addEventListener('blur', () => { held = false; apply(); });
 
 // Settings and account
-const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone', 'vquality'];
+const saved_ids = ['mic', 'speaker', 'volume', 'quality', 'noise', 'echo', 'gain', 'ptt', 'notify', 'sound', 'ringtone', 'vquality', 'showgame', 'games'];
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem('prefs')) || {}; } catch {}
 const key = id => $(id).type === 'checkbox' ? 'checked' : 'value';
@@ -511,7 +532,7 @@ async function loadSettings() {
     $(id).replaceChildren(new Option('System default', ''), ...devices.filter(d => d.kind === kind && d.deviceId !== 'default')
       .map((d, i) => new Option(d.label || `Device ${i + 1}`, d.deviceId)));
   saved_ids.forEach(id => { if (prefs[id] !== undefined) $(id)[key(id)] = prefs[id]; });
-  if (!$('quality').value) $('quality').value = '32000';
+  if (!$('quality').value) $('quality').value = '64000';
 }
 loadSettings();
 $('gear').onclick = async () => {
@@ -616,3 +637,118 @@ configure().then(() => {
   try { saved = JSON.parse(localStorage.getItem('session')); } catch {}
   if (saved && window.FIREBASE_API_KEY) renew(saved).then(signedIn).catch(fail);
 });
+
+// Game activity: the app looks for known game processes on this PC.
+const known = { 'valorant-win64-shipping.exe': 'VALORANT', 'cs2.exe': 'Counter-Strike 2', 'fortniteclient-win64-shipping.exe': 'Fortnite',
+  'league of legends.exe': 'League of Legends', 'gta5.exe': 'GTA V', 'gta5_enhanced.exe': 'GTA V', 'robloxplayerbeta.exe': 'Roblox',
+  'minecraft.windows.exe': 'Minecraft', 'rocketleague.exe': 'Rocket League', 'dota2.exe': 'Dota 2', 'r5apex.exe': 'Apex Legends',
+  'r5apex_dx12.exe': 'Apex Legends', 'overwatch.exe': 'Overwatch 2', 'tslgame.exe': 'PUBG', 'eldenring.exe': 'Elden Ring', 'rainbowsix.exe': 'Rainbow Six Siege' };
+let game = null;
+window.setProcesses = list => {
+  const all = { ...known };
+  $('games').value.split('\n').forEach(row => { const [exe, name] = row.split('='); if (name) all[exe.trim().toLowerCase()] = name.trim(); });
+  const found = list.map(exe => all[exe]).find(Boolean);
+  if (found === game?.game) return;
+  game = found ? { game: found, since: now() } : null;
+  if (user?.nick) beat().catch(() => {});
+};
+const ago = since => { const m = Math.max(0, Math.floor((now() - since) / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };
+
+setInterval(() => {
+  if (!call?.since) return;
+  const s = Math.floor((Date.now() - call.since) / 1000);
+  $('timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}, 1000);
+
+let reply = null;
+function setReply(r) {
+  reply = r;
+  $('replying').hidden = !r;
+  if (r) { $('replytext').textContent = `↩ ${r.name}: ${r.text}`; $('msg').focus(); }
+}
+$('noreply').onclick = () => setReply(null);
+
+async function sendMedia(src, id) {
+  const path = chatPath(id);
+  const saved = await db('POST', `media/${path}`, src);
+  await db('POST', path, { from: user.uid, text: '', media: saved.name, ...(reply && { reply }) });
+  setReply(null);
+  say('');
+}
+
+// Zoom: wheel to zoom, drag to move.
+let view = { s: 1, x: 0, y: 0 };
+const place = () => $('zimg').style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+function zoom(src) { $('zimg').src = src; view = { s: 1, x: 0, y: 0 }; place(); $('zoom').showModal(); }
+$('zoom').onwheel = e => { e.preventDefault(); view.s = Math.min(8, Math.max(1, view.s * (e.deltaY < 0 ? 1.2 : 0.83))); if (view.s === 1) view.x = view.y = 0; place(); };
+$('zimg').onpointermove = e => { if (e.buttons) { view.x += e.movementX; view.y += e.movementY; place(); } };
+$('zimg').ondblclick = () => { view = { s: view.s > 1 ? 1 : 2.5, x: 0, y: 0 }; place(); };
+$('zclose').onclick = () => $('zoom').close();
+$('zedit').onclick = () => { $('zoom').close(); edit($('zimg').src, open); };
+
+// Photo editor
+const canvas = $('canvas'), pen = canvas.getContext('2d');
+let original, work, target;
+const filters = () => `brightness(${$('bright').value}) contrast(${$('contrast').value}) ${$('filter').value}`;
+function render() {
+  canvas.width = work.width;
+  canvas.height = work.height;
+  pen.filter = filters();
+  pen.drawImage(work, 0, 0);
+}
+function load(img, turn) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = turn ? img.height : img.width;
+  c.height = turn ? img.width : img.height;
+  if (turn) { g.translate(c.width, 0); g.rotate(Math.PI / 2); }
+  g.drawImage(img, 0, 0);
+  work = c;
+  render();
+}
+function edit(src, id) {
+  target = id;
+  original = new Image();
+  original.onload = () => { $('bright').value = $('contrast').value = 1; $('filter').value = ''; load(original); $('editor').showModal(); };
+  original.src = src;
+}
+let last = null;
+const point = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height]; };
+canvas.onpointerdown = e => { last = point(e); };
+canvas.onpointerup = canvas.onpointerleave = () => { if (last) { last = null; render(); } };
+canvas.onpointermove = e => {
+  if (!last) return;
+  const next = point(e);
+  for (const g of [work.getContext('2d'), pen]) {
+    g.filter = 'none';
+    g.strokeStyle = $('ink').value;
+    g.lineWidth = Math.max(3, work.width / 150);
+    g.lineCap = 'round';
+    g.beginPath(); g.moveTo(...last); g.lineTo(...next); g.stroke();
+  }
+  last = next;
+};
+$('bright').oninput = $('contrast').oninput = $('filter').onchange = render;
+$('rotate').onclick = () => load(work, true);
+$('reset').onclick = () => edit(original.src, target);
+$('ecancel').onclick = () => $('editor').close();
+$('send').onclick = () => {
+  render();
+  $('editor').close();
+  say('Sending…');
+  sendMedia(canvas.toDataURL('image/jpeg', 0.9), target).catch(fail);
+};
+
+// Add friend window, request badge and settings tabs
+$('addbtn').onclick = () => $('adlg').showModal();
+$('aclose').onclick = () => $('adlg').close();
+new MutationObserver(() => $('badge').textContent = $('requests').childElementCount || '').observe($('requests'), { childList: true });
+const pages = [...$('account').querySelectorAll('details')];
+$('tabs').replaceChildren(...pages.map((page, i) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = page.querySelector('summary').textContent;
+  b.onclick = () => { pages.forEach(p => p.open = p === page); [...$('tabs').children].forEach(x => x.classList.toggle('main', x === b)); };
+  page.removeAttribute('name');
+  if (!i) setTimeout(b.onclick);
+  return b;
+}));
