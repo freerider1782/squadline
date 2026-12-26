@@ -1,6 +1,9 @@
 name: Build installer
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [app.js, app.html, main.js, setup.nsi]
 permissions:
   contents: write
 jobs:
@@ -21,7 +24,7 @@ jobs:
           mkdir build
           cp app.html build/index.html
           cp main.js build/main.js
-          echo '{"name":"squadline","productName":"Squadline","version":"1.0.0","main":"main.js"}' > build/package.json
+          echo '{"name":"squadline","productName":"Squadline","version":"2.${{ github.run_number }}.0","main":"main.js"}' > build/package.json
           npx esbuild app.js --bundle --minify --outfile=build/bundle.js
           npx electron-packager build Squadline --platform=win32 --arch=x64 --electron-version=38.8.6 --out=dist
           find dist/Squadline-win32-x64/locales -type f ! -name en-US.pak -delete
