@@ -71,6 +71,7 @@ button span{margin-left:.45rem;vertical-align:middle}#hang .ico,#decline .ico{tr
 #emojis{max-height:11rem;overflow:auto;background:#19183a;border:1px solid #37345f;border-radius:14px;padding:.4rem;flex:none}
 #emojis button{background:none;border:0;font:1.5rem "Segoe UI Emoji",sans-serif;padding:.2rem .35rem}#emojis nav{width:100%;border-bottom:1px solid #37345f;position:sticky;top:-.4rem;background:#19183a}
 #level{width:100%;height:1rem}
+#myav{cursor:pointer}
 </style></head><body><div id="splash"><i></i><b>Squadline</b></div>
 <form id="auth" class="gate"><h1>Squadline</h1>
 <input id="email" type="email" placeholder="Email" required><input id="pass" type="password" placeholder="Password" required><input id="pass2" type="password" placeholder="Repeat password">
@@ -105,7 +106,7 @@ button span{margin-left:.45rem;vertical-align:middle}#hang .ico,#decline .ico{tr
 <dialog id="adlg"><h3>➕ Add a friend</h3><small>Type their exact nickname.</small><form id="add" class="row"><input id="fnick" placeholder="Add by nickname" maxlength="20" required><button>Send</button></form>
 <button type="button" id="aclose">Close</button></dialog>
 <dialog id="rdlg"><h3>📬 Friend requests</h3><div id="requests"></div><p id="norequests">No new requests.</p><button type="button" id="rclose">Close</button></dialog>
-<dialog id="pdlg"><span id="pav" class="av"></span><h2 id="pname"></h2><small id="pnick"></small><p id="pabout"></p><p id="pgame"></p><button type="button" id="pclose">Close</button></dialog>
+<dialog id="pdlg"><span id="pav" class="av"></span><h2 id="pname"></h2><small id="pnick"></small><p id="pabout"></p><p id="pgame"></p><button type="button" id="pedit" class="main">Edit profile</button> <button type="button" id="pclose">Close</button></dialog>
 <dialog id="zoom"><img id="zimg" alt="Photo" draggable="false"><div class="tools"><button id="zsave">💾 Save</button><button id="zedit">✏️ Edit</button><button id="zclose">✖ Close</button></div></dialog>
 <dialog id="editor"><canvas id="canvas"></canvas><div class="tools">☀️<input id="bright" type="range" min="0.4" max="1.8" step="0.05">◐<input id="contrast" type="range" min="0.4" max="1.8" step="0.05"><select id="filter"><option value="">No filter</option><option value="grayscale(1)">Black and white</option><option value="sepia(1)">Sepia</option><option value="saturate(2)">Vivid</option></select>🖊️<input id="ink" type="color" value="#ff3355"><input id="caption" type="text" placeholder="Type text, then click the photo" style="width:15rem"><button id="undo">↶ Undo</button><button id="rotate">⟳ Rotate</button><button id="reset">Reset</button><button id="ecancel">Cancel</button><button id="send" class="main">➤ Send</button></div></dialog>
 <dialog id="gdlg"><form id="gform"><h3>👥 New group</h3><input id="gname" type="text" placeholder="Group name" maxlength="30" required><div id="members"></div><button class="main">Create</button> <button type="button" id="gclose">Cancel</button></form></dialog>

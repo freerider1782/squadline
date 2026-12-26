@@ -652,7 +652,9 @@ async function shrink(file, size, square) {
 }
 $('photo').onchange = async () => {
   try {
-    const data = await shrink($('photo').files[0], 128, true), pv = Date.now();
+    let data = await shrink($('photo').files[0], 384, true);
+    if (data.length >= 60000) data = await shrink($('photo').files[0], 192, true);
+    const pv = Date.now();
     await db('PUT', 'photos/' + user.uid, data);
     await db('PATCH', 'profiles/' + user.uid, { pv });
     Object.assign(profile, { pv, photo: data });
@@ -744,7 +746,7 @@ async function sendMedia(src, id) {
 // Zoom: wheel to zoom, drag to move.
 let view = { s: 1, x: 0, y: 0 };
 const place = () => $('zimg').style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
-function zoom(src) { $('zimg').src = src; view = { s: 1, x: 0, y: 0 }; place(); $('zoom').showModal(); }
+function zoom(src, editable = true) { $('zedit').hidden = !editable; $('zimg').src = src; view = { s: 1, x: 0, y: 0 }; place(); $('zoom').showModal(); }
 $('zoom').onwheel = e => { e.preventDefault(); view.s = Math.min(8, Math.max(1, view.s * (e.deltaY < 0 ? 1.2 : 0.83))); if (view.s === 1) view.x = view.y = 0; place(); };
 $('zimg').onpointermove = e => { if (e.buttons) { view.x += e.movementX; view.y += e.movementY; place(); } };
 $('zimg').ondblclick = () => { view = { s: view.s > 1 ? 1 : 2.5, x: 0, y: 0 }; place(); };
@@ -922,7 +924,11 @@ $('attach').firstChild.replaceWith(document.createRange().createContextualFragme
 async function showProfile(id) {
   const p = id === user.uid ? profile : await db('GET', 'profiles/' + id) || {}, f = friends[id];
   const name = p.name || f?.nick || 'Member';
-  paint($('pav'), name, p.color, '', await photoOf(id, p.pv));
+  const picture = await photoOf(id, p.pv);
+  paint($('pav'), name, p.color, '', picture);
+  $('pav').onclick = isPhoto(picture) ? () => zoom(picture, false) : null;
+  $('pav').style.cursor = isPhoto(picture) ? 'zoom-in' : 'default';
+  $('pedit').hidden = id !== user.uid;
   $('pname').textContent = name;
   $('pnick').textContent = id === user.uid ? '@' + user.nick : f ? '@' + f.nick : 'Not in your friends';
   $('pabout').textContent = p.about || 'No description yet.';
@@ -977,3 +983,12 @@ $('mictest').onclick = async () => {
   } catch { say('Could not open the microphone.'); }
 };
 $('dlg').addEventListener('close', stopTest);
+
+// Click your own picture to edit your profile
+async function editProfile() {
+  $('pdlg').close();
+  await $('gear').onclick();
+  $('tabs').children[0].click();
+}
+$('myav').onclick = $('pedit').onclick = () => editProfile().catch(fail);
+$('myav').title = 'Edit profile';
