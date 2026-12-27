@@ -27,6 +27,7 @@ app.whenReady().then(() => {
     try { done(list[response] ? { video: list[response] } : {}); } catch {}
   });
   win.loadFile('index.html');
+  win.webContents.on('did-finish-load', () => win.webContents.insertCSS('#remove .ico path{d:path("M14 8a4 4 0 11-8 0 4 4 0 018 0M3 21a7 7 0 0114 0M16 11h6")}'));
   win.webContents.once('did-finish-load', () => {
     checkUpdate(win);
     scan(win);
