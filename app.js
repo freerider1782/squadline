@@ -625,12 +625,6 @@ $('account').onsubmit = async e => {
     await db('PUT', 'profiles/' + user.uid, profile);
     profile.photo = photo;
     showMe();
-    if ($('newpass').value) {
-      const d = await firebase('update', { idToken: user.token, password: $('newpass').value, returnSecureToken: true });
-      Object.assign(user, { token: d.idToken, refresh: d.refreshToken, expires: Date.now() + 3500000 });
-      localStorage.setItem('session', JSON.stringify({ email: user.email, refresh: user.refresh }));
-      $('newpass').value = '';
-    }
     $('dlg').close();
     say('Saved.');
   } catch (err) { $('dlg').close(); say(err.message.includes('CREDENTIAL_TOO_OLD') ? 'Sign out and in again, then change your password.' : err.message); }
@@ -678,6 +672,7 @@ function background(id, el) {
   el.style.background = choice === 'custom' && isPhoto(own)
     ? `linear-gradient(#0008, #0008), url("${own}") center / cover` : themes[choice] || themes.default;
   $(id).value = choice;
+  if (id === 'bg') document.body.classList.toggle('aurora', choice === 'default');
 }
 for (const [id, el] of [['bg', document.body], ['chatbg', $('log')]]) {
   $(id).replaceChildren(...[...Object.keys(themes), 'custom'].map(k => new Option(k === 'custom' ? 'My picture' : k[0].toUpperCase() + k.slice(1), k)));
@@ -947,21 +942,31 @@ $('video').ondblclick = () => document.fullscreenElement ? document.exitFullscre
 function processMic(raw) {
   const ctx = new AudioContext({ sampleRate: 48000 });
   const source = ctx.createMediaStreamSource(raw), low = ctx.createBiquadFilter(), gain = ctx.createGain();
-  const meter = ctx.createAnalyser(), gate = ctx.createGain(), out = ctx.createMediaStreamDestination();
+  const meter = ctx.createAnalyser(), ahead = ctx.createDelay(), gate = ctx.createGain(), level = ctx.createDynamicsCompressor(), out = ctx.createMediaStreamDestination();
   low.type = 'highpass';
   low.frequency.value = 90;
-  source.connect(low).connect(gain).connect(meter);
-  meter.connect(gate).connect(out);
+  ahead.delayTime.value = 0.03;
+  level.threshold.value = -14;
+  level.ratio.value = 4;
+  level.knee.value = 12;
+  level.attack.value = 0.005;
+  level.release.value = 0.2;
+  source.connect(low).connect(gain);
+  gain.connect(meter);
+  gain.connect(ahead).connect(gate).connect(level).connect(out);
   const data = new Float32Array(meter.fftSize = 1024);
   let openUntil = 0;
   const timer = setInterval(() => {
-    gain.gain.value = +$('micgain').value;
+    gain.gain.setTargetAtTime(+$('micgain').value, ctx.currentTime, 0.05);
     meter.getFloatTimeDomainData(data);
     const db = 10 * Math.log10(data.reduce((sum, x) => sum + x * x, 0) / data.length + 1e-10);
-    const level = Math.max(0, Math.min(100, (db + 70) * 2)), limit = +$('gate').value;
-    if (!limit || level > limit) openUntil = Date.now() + 350;
-    gate.gain.setTargetAtTime(Date.now() < openUntil ? 1 : 0, ctx.currentTime, 0.015);
-    $('level').value = level;
+    const loud = Math.max(0, Math.min(100, (db + 70) * 2)), limit = +$('gate').value;
+    // Opens at the limit, and stays open a little below it so words are not chopped.
+    if (!limit || loud > limit || (Date.now() < openUntil && loud > limit - 8)) openUntil = Date.now() + 300;
+    const speaking = Date.now() < openUntil;
+    gate.gain.setTargetAtTime(speaking ? 1 : 0, ctx.currentTime, speaking ? 0.008 : 0.08);
+    $('level').value = loud;
+    $('level').classList.toggle('open', speaking);
   }, 20);
   return { stream: out.stream, stop() { clearInterval(timer); raw.getTracks().forEach(t => t.stop()); ctx.close(); $('level').value = 0; } };
 }
@@ -1090,3 +1095,83 @@ for (const [id, text] of [['photo', '📷 Choose profile picture'], ['bgfile', '
   input.hidden = true;
   input.after(b);
 }
+
+$('passbtn').onclick = async () => {
+  const old = $('oldpass').value, next = $('newpass').value;
+  const fail2 = t => $('passmsg').textContent = t;
+  if (!old) return fail2('Enter your current password.');
+  if (next.length < 10 || !/[a-z]/i.test(next) || !/\d/.test(next)) return fail2('New password needs 10+ characters with letters and numbers.');
+  if (next === old) return fail2('Choose a different password.');
+  if (next !== $('newpass2').value) return fail2('The new passwords do not match.');
+  $('passbtn').disabled = true;
+  try {
+    const proof = await firebase('signInWithPassword', { email: user.email, password: old, returnSecureToken: true });
+    const d = await firebase('update', { idToken: proof.idToken, password: next, returnSecureToken: true });
+    Object.assign(user, { token: d.idToken, refresh: d.refreshToken, expires: Date.now() + 3500000 });
+    localStorage.setItem('session', JSON.stringify({ email: user.email, refresh: user.refresh }));
+    $('oldpass').value = $('newpass').value = $('newpass2').value = '';
+    fail2('✅ Password changed. Other devices will need to sign in again.');
+  } catch (err) { fail2(err.message); }
+  $('passbtn').disabled = false;
+};
+$('dlg').addEventListener('close', () => { $('oldpass').value = $('newpass').value = $('newpass2').value = $('passmsg').textContent = ''; });
+
+// Sliders show their value
+const formats = { micgain: v => Math.round(v * 100) + '%', volume: v => Math.round(v * 100) + '%', ringvol: v => Math.round(v * 100) + '%',
+  gate: v => +v ? v + ' / 80' : 'Off', bright: v => Math.round(v * 100) + '%', contrast: v => Math.round(v * 100) + '%' };
+function paintRange(input) {
+  input.style.setProperty('--p', (input.value - input.min) / (input.max - input.min) * 100 + '%');
+  const out = $(input.id + '-out');
+  if (out) out.textContent = formats[input.id](input.value);
+}
+for (const id of ['micgain', 'volume', 'ringvol', 'gate']) {
+  const out = document.createElement('output');
+  out.id = id + '-out';
+  $(id).before(out);
+}
+const paintRanges = () => document.querySelectorAll('input[type=range]').forEach(paintRange);
+addEventListener('input', e => { if (e.target.type === 'range') paintRange(e.target); if (e.target.id === 'volume' && call) call.audio.volume = +e.target.value; });
+$('gear').addEventListener('click', () => setTimeout(paintRanges, 100));
+
+// One status panel: presence and custom text together
+const presence = { online: '🟢 Online', busy: '🟠 Busy', offline: '⚪ Invisible' };
+function showStatus() {
+  $('statustitle').textContent = presence[$('state').value] + ($('note').value.trim() ? ' · ' + $('note').value.trim() : '');
+  document.querySelectorAll('[data-state]').forEach(b => b.classList.toggle('main', b.dataset.state === $('state').value));
+}
+document.querySelectorAll('[data-state]').forEach(b => b.onclick = () => { $('state').value = b.dataset.state; $('state').onchange(); showStatus(); });
+document.querySelectorAll('[data-note]').forEach(b => b.onclick = () => { $('note').value = b.dataset.note; $('note').onchange(); showStatus(); });
+$('note').addEventListener('change', showStatus);
+$('statusbox').ontoggle = showStatus;
+new MutationObserver(showStatus).observe($('mynick'), { childList: true });
+
+// Friends page
+let onlyOnline = false;
+function friendsPage() {
+  const list = Object.entries(friends).filter(([, f]) => !onlyOnline || f.state !== 'offline')
+    .sort((x, y) => x[1].name.localeCompare(y[1].name));
+  const cards = list.map(([id, f]) => {
+    const card = document.createElement('div'), av = document.createElement('span'), name = document.createElement('b'), sub = document.createElement('small'), row = document.createElement('div');
+    card.className = 'card';
+    row.className = 'row';
+    paint(av, f.name, f.color, f.state, f.photo);
+    name.textContent = f.name;
+    sub.textContent = f.game ? `🎮 ${f.game}` : f.note || f.state;
+    for (const [text, action] of [['💬 Chat', () => openChat(id)], ['📞 Call', async () => { await openChat(id); $('call').onclick(); }], ['👤', () => showProfile(id)]]) {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.onclick = () => { $('frdlg').close(); action()?.catch?.(fail); };
+      row.append(b);
+    }
+    card.append(av, name, sub, row);
+    return card;
+  });
+  $('cards').replaceChildren(...(cards.length ? cards : ['No friends to show yet.']));
+  $('frcount').textContent = `${Object.keys(friends).length} friends, ${Object.values(friends).filter(f => f.state !== 'offline').length} online`;
+  $('fall').classList.toggle('main', !onlyOnline);
+  $('fon').classList.toggle('main', onlyOnline);
+}
+$('friendsbtn').onclick = () => { friendsPage(); $('frdlg').showModal(); };
+$('fall').onclick = () => { onlyOnline = false; friendsPage(); };
+$('fon').onclick = () => { onlyOnline = true; friendsPage(); };
+$('frclose').onclick = () => $('frdlg').close();
