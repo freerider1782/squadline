@@ -145,7 +145,7 @@ function showMe() {
 }
 async function beat() {
   const sent = Date.now();
-  const r = await db('PUT', 'status/' + user.uid, { state: $('state').value, at: { '.sv': 'timestamp' }, ...(game && $('showgame').checked && $('state').value !== 'offline' && game) });
+  const r = await db('PUT', 'status/' + user.uid, { state: $('state').value, at: { '.sv': 'timestamp' }, ...($('state').value !== 'offline' && $('note').value.trim() && { note: $('note').value.trim() }), ...(game && $('showgame').checked && $('state').value !== 'offline' && game) });
   skew = r.at - sent;
 }
 async function enter(nick) {
@@ -155,6 +155,7 @@ async function enter(nick) {
   $('app').hidden = false;
   profile = await db('GET', 'profiles/' + user.uid) || {};
   profile.photo = await photoOf(user.uid, profile.pv);
+  $('note').value = localStorage.getItem('note') || '';
   $('state').value = localStorage.getItem('state') || 'online';
   showMe();
   await beat();
@@ -183,9 +184,12 @@ async function refresh() {
   const entries = await Promise.all(Object.entries(list || {}).map(async ([id, nick]) => {
     const [p, s] = await Promise.all([db('GET', 'profiles/' + id), db('GET', 'status/' + id)]);
     const state = s && now() - s.at < 75000 ? s.state : 'offline';
-    return [id, { nick, name: p?.name || nick, about: p?.about || '', color: p?.color, photo: await photoOf(id, p?.pv), state, game: state !== 'offline' && s.game, since: s?.since }];
+    return [id, { nick, name: p?.name || nick, about: p?.about || '', color: p?.color, photo: await photoOf(id, p?.pv), state, game: state !== 'offline' && s.game, since: s?.since, note: state !== 'offline' && s.note }];
   }));
   friends = Object.fromEntries(entries);
+  blocked = await db('GET', 'blocks/' + user.uid).catch(() => null) || {};
+  cleared = await db('GET', 'cleared/' + user.uid).catch(() => null) || {};
+  showBlocked();
   const mine = await db('GET', 'userGroups/' + user.uid);
   groups = Object.fromEntries((await Promise.all(Object.keys(mine || {}).map(async g => [g, await db('GET', 'groups/' + g).catch(() => null)]))).filter(x => x[1]));
   $('requests').replaceChildren(...Object.entries(requests || {}).map(([id, nick]) => {
@@ -228,7 +232,7 @@ function draw() {
       .map(([id, g]) => entry(id, g.name, '👥 group', '', '')),
     ...Object.entries(friends).filter(([, f]) => (f.name + f.nick).toLowerCase().includes(q))
       .sort((x, y) => order[x[1].state] - order[y[1].state])
-      .map(([id, f]) => entry(id, f.name, f.game ? `🎮 ${String(f.game).slice(0, 30)} · ${ago(f.since)}` : f.state, f.color, f.state, f.photo)));
+      .map(([id, f]) => entry(id, f.name, f.game ? `🎮 ${String(f.game).slice(0, 30)} · ${ago(f.since)}` : f.note ? `${f.state} · ${String(f.note).slice(0, 60)}` : f.state, f.color, f.state, f.photo)));
   const f = friends[open], g = groups[open];
   if (open && !f && !g) { open = null; chatStream?.close(); typeStream?.close(); $('log').replaceChildren(); }
   $('empty').hidden = !!(f || g);
@@ -299,7 +303,7 @@ async function openChat(id) {
   let version = 0;
   const stream = await watch(path, async () => {
     const v = ++version, all = await db('GET', path, undefined, query) || {};
-    const rows = await Promise.all(Object.keys(all).sort().map(k => bubble(path, all[k])));
+    const rows = await Promise.all(Object.keys(all).sort().filter(k => !blocked[all[k].from] && (all[k].at || 0) > (cleared[id] || 0)).map(k => bubble(path, all[k])));
     if (open !== id || v !== version) return;
     $('log').replaceChildren(...rows);
     ticks();
@@ -521,7 +525,6 @@ $('call').onclick = async () => {
   cam = false;
   if (call) return say('Hang up first.');
   const id = open, f = friends[id];
-  if (f.state !== 'online') return say(f.name + ' is not available.');
   const code = crypto.randomUUID();
   try {
     await db('PUT', 'calls/' + id, { from: user.uid, code, at: { '.sv': 'timestamp' } });
@@ -567,12 +570,13 @@ async function incoming() {
   const c = await db('GET', 'calls/' + user.uid);
   stopRing();
   const f = c && friends[c.from], age = c && now() - c.at;
-  if (!f || age > 30000 || call || $('state').value === 'busy') return;
+  if (!f || age > 30000 || call) return;
+  const quiet = isSilenced(c.from) || $('state').value === 'busy';
   ringing = { ...c, name: f.name, timeout: setTimeout(stopRing, 30000 - age) };
   $('ring').hidden = false;
   $('caller').textContent = f.name + ' is calling';
-  if ($('sound').checked) { beep(); tone = setInterval(beep, 2300); }
-  if ($('notify').checked) new Notification('Squadline', { body: f.name + ' is calling', silent: true });
+  if (!quiet && $('sound').checked) { beep(); tone = setInterval(beep, 2300); }
+  if (!quiet && $('notify').checked) new Notification('Squadline', { body: f.name + ' is calling', silent: true });
 }
 $('accept').onclick = () => {
   const r = ringing;
@@ -885,7 +889,7 @@ async function inbox() {
   const all = await db('GET', 'inbox/' + user.uid) || {};
   for (const [from, m] of Object.entries(all)) {
     const chat = m.group || from, f = friends[from];
-    if (inboxSeen && inboxSeen[from] !== m.at && f && !(open === chat && document.hasFocus())) {
+    if (inboxSeen && inboxSeen[from] !== m.at && f && !isSilenced(from) && !isSilenced(chat) && !(open === chat && document.hasFocus())) {
       const text = `💬 New message from ${f.name}${groups[m.group] ? ' in ' + groups[m.group].name : ''}`;
       say(text, () => openChat(chat));
       if (!document.hasFocus() && $('state').value !== 'busy') new Notification('Squadline', { body: text });
@@ -914,7 +918,7 @@ const svg = name => `<svg class="ico" viewBox="0 0 24 24">${shapes[name]}</svg>`
 function label(id, name, text = '') { $(id).innerHTML = svg(name) + (text && `<span>${text}</span>`); }
 [['gear', 'gear'], ['newgroup', 'users'], ['addbtn', 'userplus', 'Add friend'], ['accept', 'phone', 'Answer'], ['decline', 'phone', 'Decline'],
   ['cambtn', 'video', 'Camera'], ['screen', 'screen', 'Share'], ['hang', 'phone', 'Hang up'], ['call', 'phone', 'Call'], ['vcall', 'video', 'Video'],
-  ['remove', 'trash'], ['emoji', 'smile'], ['sendbtn', 'send']].forEach(x => label(...x));
+  ['remove', 'trash', 'Remove friend'], ['emoji', 'smile'], ['sendbtn', 'send']].forEach(x => label(...x));
 label('mute', 'mic', 'Mute');
 label('reqbtn', 'inbox', 'Friend requests');
 $('reqbtn').insertAdjacentHTML('beforeend', '<b id="badge"></b>');
@@ -992,3 +996,97 @@ async function editProfile() {
 }
 $('myav').onclick = $('pedit').onclick = () => editProfile().catch(fail);
 $('myav').title = 'Edit profile';
+
+// Custom status
+$('note').onchange = () => { localStorage.setItem('note', $('note').value.trim()); beat().then(() => say('Status updated.')).catch(fail); };
+
+// Three-dot menu: profile, mute, delete chat, block
+let blocked = {}, cleared = {}, mutes = {};
+try { mutes = JSON.parse(localStorage.getItem('mutes')) || {}; } catch {}
+function isSilenced(id) { return mutes[id] === -1 || mutes[id] > Date.now(); }
+function setMute(minutes) {
+  if (minutes === 0) delete mutes[open];
+  else mutes[open] = minutes < 0 ? -1 : Date.now() + minutes * 60000;
+  localStorage.setItem('mutes', JSON.stringify(mutes));
+  say(minutes ? '🔕 Notifications muted.' : '🔔 Notifications on.');
+}
+$('more').onclick = e => {
+  e.stopPropagation();
+  const person = !!friends[open];
+  $('mprofile').hidden = $('mblock').hidden = !person;
+  $('unmute').hidden = !isSilenced(open);
+  $('mutestate').textContent = !isSilenced(open) ? 'Mute notifications' : mutes[open] === -1 ? 'Muted until you turn it on' : 'Muted until ' + new Date(mutes[open]).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  label('remove', 'trash', person ? 'Remove friend' : 'Leave group');
+  $('menu').hidden = !$('menu').hidden;
+};
+addEventListener('click', e => { if (!e.target.closest('#mutetime')) $('menu').hidden = true; });
+$('mprofile').onclick = () => showProfile(open).catch(fail);
+$('mutetime').onchange = () => { if ($('mutetime').value) setMute(+$('mutetime').value); $('mutetime').value = ''; $('menu').hidden = true; };
+$('unmute').onclick = () => setMute(0);
+$('mdelete').onclick = async () => {
+  const id = open;
+  if (!confirm('Delete this chat for you? Other people keep their copy.')) return;
+  try {
+    const sent = Date.now() + skew;
+    await db('PUT', `cleared/${user.uid}/${id}`, sent);
+    cleared[id] = sent;
+    await openChat(id);
+    say('Chat deleted.');
+  } catch (err) { fail(err); }
+};
+$('mblock').onclick = async () => {
+  const id = open, f = friends[id];
+  if (!f || !confirm(`Block ${f.name}? They are removed from your friends and cannot message, call or add you.`)) return;
+  try {
+    await db('PUT', `blocks/${user.uid}/${id}`, f.nick);
+    await db('PATCH', '', { [`friends/${user.uid}/${id}`]: null, [`friends/${id}/${user.uid}`]: null });
+    await refresh();
+    say('Blocked.');
+  } catch (err) { fail(err); }
+};
+function showBlocked() {
+  const rows = Object.entries(blocked).map(([id, nick]) => {
+    const row = document.createElement('div'), text = document.createElement('span'), b = document.createElement('button');
+    row.className = 'row';
+    text.className = 'grow';
+    text.textContent = '@' + nick;
+    b.type = 'button';
+    b.textContent = 'Unblock';
+    b.onclick = () => db('DELETE', `blocks/${user.uid}/${id}`).then(refresh).then(() => say('Unblocked. Add them again to chat.')).catch(fail);
+    row.append(text, b);
+    return row;
+  });
+  $('blocked').replaceChildren(...(rows.length ? rows : ['Nobody is blocked.']));
+}
+
+// Nicer group member picker
+$('newgroup').onclick = () => {
+  const count = () => $('gcount').textContent = `${$('members').querySelectorAll(':checked').length} selected`;
+  $('members').replaceChildren(...Object.entries(friends).map(([id, f]) => {
+    const row = document.createElement('label'), av = document.createElement('span'), text = document.createElement('span'), sub = document.createElement('small'), box = document.createElement('input');
+    row.className = 'pick';
+    paint(av, f.name, f.color, f.state, f.photo);
+    text.className = 'grow';
+    text.textContent = f.name;
+    sub.textContent = `@${f.nick} · ${f.state}`;
+    text.append(sub);
+    box.type = 'checkbox';
+    box.value = id;
+    box.onchange = count;
+    row.append(av, text, box);
+    return row;
+  }));
+  count();
+  $('gdlg').showModal();
+};
+
+// Friendlier file buttons
+for (const [id, text] of [['photo', '📷 Choose profile picture'], ['bgfile', '🖼️ Choose app background'], ['chatbgfile', '🖼️ Choose chat background'], ['ringfile', '🎵 Choose ringtone']]) {
+  const input = $(id), b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'pickfile';
+  b.textContent = text;
+  b.onclick = e => { e.preventDefault(); input.click(); };
+  input.hidden = true;
+  input.after(b);
+}
