@@ -17,6 +17,7 @@ app.whenReady().then(() => {
   const show = () => { win.show(); win.focus(); };
   app.on('second-instance', show);
   tray = new Tray(nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAeUlEQVR4nO3WMRKAIAxEUY7LLbyyN4DOGUclIRJ2iy1Skv8qTTnqWZATedSMSQFY0TAmM+5CZIZdkF3xT8TO+CuCDpAdfyAQ8RtCAFT8QggggAA0APiHSACK3zHFQUIBgB+lFGf5SshwvwfwB2Hu9gJmMFP7IoCl0wGKpCXLSWvrhwAAAABJRU5ErkJggg==').resize({ width: 16, height: 16 }));
+  app.getFileIcon(process.execPath, { size: 'small' }).then(icon => tray.setImage(icon)).catch(() => {});
   tray.setToolTip('Squadline');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Squadline', click: show }, { label: 'Quit', click: () => app.quit() }]));
   tray.on('click', show);

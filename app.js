@@ -50,6 +50,10 @@ function authMode() {
   $('pass2').hidden = !creating;
   $('pass2').required = creating;
   $('forgot').hidden = creating;
+  $('authtitle').textContent = creating ? 'Create your account' : 'Welcome back';
+  $('pass').autocomplete = creating ? 'new-password' : 'current-password';
+  $('pass2').value = '';
+  $('authnote').textContent = creating ? 'At least 10 characters, with letters and numbers.' : '';
   say('');
 }
 authMode();
@@ -72,6 +76,13 @@ $('auth').onsubmit = async e => {
     const d = await firebase(creating ? 'signUp' : 'signInWithPassword', { email, password, returnSecureToken: true });
     await signedIn({ uid: d.localId, email: d.email.toLowerCase(), token: d.idToken, refresh: d.refreshToken, expires: Date.now() + 3500000 });
     $('auth').reset();
+    if (creating) {
+      const note = [...$('status').children].pop()?.textContent;
+      creating = false;
+      authMode();
+      $('email').value = email;
+      $('authnote').textContent = user ? note || '' : '';
+    }
   } catch (err) { say(err.message); }
   $('go').disabled = false;
 };
@@ -227,12 +238,14 @@ function entry(id, name, note, color, state, photo) {
 }
 function draw() {
   const q = $('search').value.toLowerCase(), order = { online: 0, busy: 1, offline: 2 };
+  const heading = text => Object.assign(document.createElement('h4'), { textContent: text });
+  const mine = Object.entries(groups).filter(([, g]) => g.name.toLowerCase().includes(q))
+    .map(([id, g]) => entry(id, g.name, '👥 group', '', ''));
   $('flist').replaceChildren(
-    ...Object.entries(groups).filter(([, g]) => g.name.toLowerCase().includes(q))
-      .map(([id, g]) => entry(id, g.name, '👥 group', '', '')),
     ...Object.entries(friends).filter(([, f]) => (f.name + f.nick).toLowerCase().includes(q))
       .sort((x, y) => order[x[1].state] - order[y[1].state])
-      .map(([id, f]) => entry(id, f.name, f.game ? `🎮 ${String(f.game).slice(0, 30)} · ${ago(f.since)}` : f.note ? `${f.state} · ${String(f.note).slice(0, 60)}` : f.state, f.color, f.state, f.photo)));
+      .map(([id, f]) => entry(id, f.name, f.game ? `🎮 ${String(f.game).slice(0, 30)} · ${ago(f.since)}` : f.note ? `${f.state} · ${String(f.note).slice(0, 60)}` : f.state, f.color, f.state, f.photo)),
+    ...(mine.length ? [heading('Groups'), ...mine] : []));
   const f = friends[open], g = groups[open];
   if (open && !f && !g) { open = null; chatStream?.close(); typeStream?.close(); $('log').replaceChildren(); }
   $('empty').hidden = !!(f || g);
@@ -1145,33 +1158,7 @@ $('note').addEventListener('change', showStatus);
 $('statusbox').ontoggle = showStatus;
 new MutationObserver(showStatus).observe($('mynick'), { childList: true });
 
-// Friends page
-let onlyOnline = false;
-function friendsPage() {
-  const list = Object.entries(friends).filter(([, f]) => !onlyOnline || f.state !== 'offline')
-    .sort((x, y) => x[1].name.localeCompare(y[1].name));
-  const cards = list.map(([id, f]) => {
-    const card = document.createElement('div'), av = document.createElement('span'), name = document.createElement('b'), sub = document.createElement('small'), row = document.createElement('div');
-    card.className = 'card';
-    row.className = 'row';
-    paint(av, f.name, f.color, f.state, f.photo);
-    name.textContent = f.name;
-    sub.textContent = f.game ? `🎮 ${f.game}` : f.note || f.state;
-    for (const [text, action] of [['💬 Chat', () => openChat(id)], ['📞 Call', async () => { await openChat(id); $('call').onclick(); }], ['👤', () => showProfile(id)]]) {
-      const b = document.createElement('button');
-      b.textContent = text;
-      b.onclick = () => { $('frdlg').close(); action()?.catch?.(fail); };
-      row.append(b);
-    }
-    card.append(av, name, sub, row);
-    return card;
-  });
-  $('cards').replaceChildren(...(cards.length ? cards : ['No friends to show yet.']));
-  $('frcount').textContent = `${Object.keys(friends).length} friends, ${Object.values(friends).filter(f => f.state !== 'offline').length} online`;
-  $('fall').classList.toggle('main', !onlyOnline);
-  $('fon').classList.toggle('main', onlyOnline);
-}
-$('friendsbtn').onclick = () => { friendsPage(); $('frdlg').showModal(); };
-$('fall').onclick = () => { onlyOnline = false; friendsPage(); };
-$('fon').onclick = () => { onlyOnline = true; friendsPage(); };
-$('frclose').onclick = () => $('frdlg').close();
+$('eye').onclick = () => {
+  const type = $('pass').type === 'password' ? 'text' : 'password';
+  $('pass').type = $('pass2').type = type;
+};

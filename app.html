@@ -98,10 +98,22 @@ label output{float:right;color:#4be3ae;font-weight:700}
 #head[hidden]~#log{display:none}
 #frdlg{width:40rem;max-width:94vw}#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:.7rem;margin:.8rem 0;max-height:22rem;overflow:auto}
 .card{display:grid;justify-items:center;gap:.25rem;padding:1rem;border-radius:16px;background:#22204a;border:1px solid #37345f}.card:hover{border-color:#8b72ff;transform:translateY(-2px)}.card .av{width:3.5rem;height:3.5rem;font-size:1.4rem}.card button{padding:.3rem .5rem;font-size:.8rem}
+#auth{margin:6vh auto 0;padding:2rem;max-width:23rem;background:#1b1940d9;border:1px solid #4a4580;border-radius:24px;box-shadow:0 30px 80px #000a;animation:up .5s}
+#auth h1{margin:.2rem 0 0;font-size:2rem}#authtitle{margin:0 0 .6rem;color:#a5a2c8}
+.logo{width:4.5rem;height:4.5rem;margin:auto;padding:.7rem;border-radius:20px;background:linear-gradient(160deg,#9673ff,#5037b9);fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;box-shadow:0 10px 30px #7f68f066}
+#auth input{padding:.75rem 1rem}.pw{display:flex;gap:.4rem}.pw input{flex:1}#go{padding:.8rem;font-size:1rem}
+.links{display:flex;justify-content:space-between}.links button{background:none;border:0;color:#b9aaff;padding:.2rem}
+.title{margin:.4rem 0 0;font-size:1.05rem}#flist h4{margin:.8rem 0 .2rem;color:#a5a2c8}
 </style></head><body><div id="splash"><div class="orb"><i></i><i></i><i></i><svg viewBox="0 0 24 24"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg></div><b><span style="animation-delay:0.35s">S</span><span style="animation-delay:0.41s">q</span><span style="animation-delay:0.47s">u</span><span style="animation-delay:0.53s">a</span><span style="animation-delay:0.59s">d</span><span style="animation-delay:0.65s">l</span><span style="animation-delay:0.71s">i</span><span style="animation-delay:0.77s">n</span><span style="animation-delay:0.83s">e</span></b><u></u></div>
-<form id="auth" class="gate"><h1>Squadline</h1>
-<input id="email" type="email" placeholder="Email" required><input id="pass" type="password" placeholder="Password" required><input id="pass2" type="password" placeholder="Repeat password">
-<button class="main" id="go">Sign in</button><button type="button" id="forgot">Forgot password</button><button type="button" id="swap">Create an account</button></form>
+<form id="auth" class="gate">
+<svg class="logo" viewBox="0 0 24 24"><path d="M5 10v4M8.5 7.5v9M12 4.5v15M15.5 7.5v9M19 10v4"/></svg>
+<h1>Squadline</h1><p id="authtitle">Welcome back</p>
+<input id="email" type="email" placeholder="Email" autocomplete="username" required>
+<div class="pw"><input id="pass" type="password" placeholder="Password" required><button type="button" id="eye" title="Show password">👁</button></div>
+<input id="pass2" type="password" placeholder="Repeat password" autocomplete="new-password" hidden>
+<small id="authnote"></small>
+<button class="main" id="go">Sign in</button>
+<div class="links"><button type="button" id="forgot">Forgot password?</button><button type="button" id="swap">Create an account</button></div></form>
 <form id="profile" class="gate" hidden><h2>Pick a permanent nickname</h2><input id="nick" maxlength="20" required><button class="main">Save</button></form>
 <div id="app" hidden>
 <aside>
@@ -111,9 +123,8 @@ label output{float:right;color:#4be3ae;font-weight:700}
 <div class="row chips"><button type="button" data-note="🎮 Gaming">🎮 Gaming</button><button type="button" data-note="🍕 Eating">🍕 Eating</button><button type="button" data-note="😴 AFK">😴 AFK</button><button type="button" data-note="📚 Studying">📚 Studying</button><button type="button" data-note="">✖ Clear</button></div></details>
 <div class="row"><button id="addbtn" class="main grow">➕ Add friend</button><button id="newgroup" title="New group">👥</button></div>
 <button id="reqbtn">📬 Friend requests <b id="badge"></b></button>
-<button id="friendsbtn" type="button">👥 Friends</button>
 <input id="search" placeholder="Search friends" aria-label="Search friends">
-<div id="flist" style="display:grid;gap:.2rem"></div>
+<h3 class="title">Friends</h3><div id="flist" style="display:grid;gap:.2rem"></div>
 </aside>
 <section>
 <div id="ring" class="bar row" hidden><span class="grow" id="caller"></span><button class="main" id="accept">📞 Answer</button><button class="red" id="decline">✖ Decline</button></div>
@@ -135,7 +146,6 @@ label output{float:right;color:#4be3ae;font-weight:700}
 <dialog id="adlg"><h3>➕ Add a friend</h3><small>Type their exact nickname.</small><form id="add" class="row"><input id="fnick" placeholder="Add by nickname" maxlength="20" required><button>Send</button></form>
 <button type="button" id="aclose">Close</button></dialog>
 <dialog id="rdlg"><h3>📬 Friend requests</h3><div id="requests"></div><p id="norequests">No new requests.</p><button type="button" id="rclose">Close</button></dialog>
-<dialog id="frdlg"><h3>👥 Your friends</h3><small id="frcount"></small><div class="row"><button type="button" id="fall">All</button><button type="button" id="fon">Online</button></div><div id="cards"></div><button type="button" id="frclose">Close</button></dialog>
 <dialog id="pdlg"><span id="pav" class="av"></span><h2 id="pname"></h2><small id="pnick"></small><p id="pabout"></p><p id="pgame"></p><button type="button" id="pedit" class="main">Edit profile</button> <button type="button" id="pclose">Close</button></dialog>
 <dialog id="zoom"><img id="zimg" alt="Photo" draggable="false"><div class="tools"><button id="zsave">💾 Save</button><button id="zedit">✏️ Edit</button><button id="zclose">✖ Close</button></div></dialog>
 <dialog id="editor"><canvas id="canvas"></canvas><div class="tools">☀️<input id="bright" type="range" min="0.4" max="1.8" step="0.05">◐<input id="contrast" type="range" min="0.4" max="1.8" step="0.05"><select id="filter"><option value="">No filter</option><option value="grayscale(1)">Black and white</option><option value="sepia(1)">Sepia</option><option value="saturate(2)">Vivid</option></select>🖊️<input id="ink" type="color" value="#ff3355"><input id="caption" type="text" placeholder="Type text, then click the photo" style="width:15rem"><button id="undo">↶ Undo</button><button id="rotate">⟳ Rotate</button><button id="reset">Reset</button><button id="ecancel">Cancel</button><button id="send" class="main">➤ Send</button></div></dialog>

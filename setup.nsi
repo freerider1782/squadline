@@ -1,5 +1,7 @@
 Unicode true
 Name "Squadline"
+Icon "icon.ico"
+UninstallIcon "icon.ico"
 OutFile "Squadline-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Squadline"
 RequestExecutionLevel user
