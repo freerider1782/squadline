@@ -26,7 +26,7 @@ jobs:
           cp main.js build/main.js
           echo '{"name":"squadline","productName":"Squadline","version":"2.${{ github.run_number }}.0","main":"main.js"}' > build/package.json
           npx esbuild app.js --bundle --minify --outfile=build/bundle.js
-          npx electron-packager build Squadline --platform=win32 --arch=x64 --electron-version=38.8.6 --out=dist
+          npx electron-packager build Squadline --platform=win32 --arch=x64 --icon=icon.ico --electron-version=38.8.6 --out=dist
           find dist/Squadline-win32-x64/locales -type f ! -name en-US.pak -delete
           makensis -V2 setup.nsi
       - name: Publish release
