@@ -10,6 +10,11 @@ app.whenReady().then(() => {
   const win = new BrowserWindow({ width: 820, height: 640, minWidth: 640, autoHideMenuBar: true,
     webPreferences: { backgroundThrottling: false } });
   win.removeMenu();
+  // The window only ever shows the app itself, and only gets the permissions it uses.
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.session.setPermissionRequestHandler((contents, permission, allow) =>
+    allow(['media', 'display-capture', 'notifications', 'fullscreen', 'speaker-selection'].includes(permission)));
   // Closing the window keeps Squadline running next to the clock.
   let quitting = false;
   app.on('before-quit', () => quitting = true);
@@ -60,8 +65,8 @@ async function checkUpdate(win) {
     })`);
     const data = Buffer.from(await (await fetch(asset.browser_download_url)).arrayBuffer());
     const sum = 'sha256:' + createHash('sha256').update(data).digest('hex');
-    if (data.length !== asset.size || (asset.digest && asset.digest !== sum)) throw new Error('bad download');
-    const file = path.join(app.getPath('temp'), 'Squadline-Setup.exe');
+    if (data.length !== asset.size || asset.digest !== sum) throw new Error('bad download');
+    const file = path.join(fs.mkdtempSync(path.join(app.getPath('temp'), 'squadline-')), 'Squadline-Setup.exe');
     fs.writeFileSync(file, data);
     spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref();
     app.quit();

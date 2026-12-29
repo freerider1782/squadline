@@ -16,15 +16,30 @@ function slim(sdp) {
 
 // Online accounts through Firebase Authentication. No password is stored on this PC.
 let creating = false;
-const say = (t, action) => {
+const toastIcons = {
+  success: '<path d="M5 13l4 4L19 7"/>',
+  error: '<path d="M12 7v6M12 17v.01"/>',
+  message: '<path d="M4 5h16v11H9l-5 4z"/>',
+  info: '<path d="M12 11v6M12 7v.01"/>'
+};
+const kindOf = text => /^(Saved|Picture updated|Status updated|Friend request sent|Chat deleted|Blocked|Unblocked|🔕|🔔)/.test(text) ? 'success' : 'info';
+const say = (t, action, kind) => {
   if (!t) return;
-  const d = document.createElement('div');
-  d.className = 'toast';
-  d.textContent = t;
-  if (action) d.onclick = () => { action(); d.remove(); };
-  $('status').append(d);
-  setTimeout(() => d.classList.add('leaving'), 4200);
-  setTimeout(() => d.remove(), 4700);
+  const box = $('status'), d = document.createElement('div'), icon = document.createElement('i'), text = document.createElement('span'), bar = document.createElement('u');
+  kind ||= action ? 'message' : kindOf(t);
+  d.className = 'toast ' + kind;
+  icon.innerHTML = `<svg viewBox="0 0 24 24">${toastIcons[kind]}</svg>`;
+  text.textContent = t.replace(/^(🔕|🔔|💬) /u, '');
+  d.append(icon, text, bar);
+  const leave = () => { d.classList.add('leaving'); setTimeout(() => d.remove(), 350); };
+  // The countdown bar is the timer, so it pauses while the pointer is over the notice.
+  bar.onanimationend = leave;
+  d.onclick = () => { action?.(); leave(); };
+  box.append(d);
+  while (box.childElementCount > 4) box.firstChild.remove();
+  // Re-open so notices also sit above the settings window.
+  if (box.matches(':popover-open')) box.hidePopover();
+  box.showPopover();
 };
 const messages = {
   EMAIL_EXISTS: 'That email already has an account. Sign in instead.',
@@ -64,7 +79,7 @@ $('forgot').onclick = async () => {
   try {
     await firebase('sendOobCode', { requestType: 'PASSWORD_RESET', email });
     say('If that email has an account, a reset link is on its way. Check spam too.');
-  } catch (err) { say(err.message); }
+  } catch (err) { say(err.message, null, 'error'); }
 };
 $('auth').onsubmit = async e => {
   e.preventDefault();
@@ -83,14 +98,14 @@ $('auth').onsubmit = async e => {
       $('email').value = email;
       $('authnote').textContent = user ? note || '' : '';
     }
-  } catch (err) { say(err.message); }
+  } catch (err) { say(err.message, null, 'error'); }
   $('go').disabled = false;
 };
 
 
 let user, profile = {}, friends = {}, open = null, chatStream, streams = [], skew = 0;
 let call = null, ringing = null, muted = false, held = false;
-const fail = e => say(e.message);
+const fail = e => say(e.message, null, 'error');
 const now = () => Date.now() + skew;
 const pair = id => [user.uid, id].sort().join('/');
 
@@ -193,7 +208,7 @@ async function listen() {
 async function refresh() {
   const [list, requests] = await Promise.all([db('GET', 'friends/' + user.uid), db('GET', 'requests/' + user.uid)]);
   const entries = await Promise.all(Object.entries(list || {}).map(async ([id, nick]) => {
-    const [p, s] = await Promise.all([db('GET', 'profiles/' + id), db('GET', 'status/' + id)]);
+    const [p, s] = await Promise.all([db('GET', 'profiles/' + id), db('GET', 'status/' + id).catch(() => null)]);
     const state = s && now() - s.at < 75000 ? s.state : 'offline';
     return [id, { nick, name: p?.name || nick, about: p?.about || '', color: p?.color, photo: await photoOf(id, p?.pv), state, game: state !== 'offline' && s.game, since: s?.since, note: state !== 'offline' && s.note }];
   }));
@@ -291,7 +306,7 @@ async function bubble(path, m) {
     tick.dataset.at = m.at;
     d.append(tick);
   }
-  if (m.media) {
+  if (m.media && /^[\w-]{1,40}$/.test(m.media)) {
     const src = media[m.media] ??= await db('GET', `media/${path}/${m.media}`);
     if (/^data:(image\/(jpeg|png|gif|webp)|video\/(mp4|webm));base64,/.test(src)) {
       const el = document.createElement(src.startsWith('data:video') ? 'video' : 'img');
@@ -453,7 +468,7 @@ $('add').onsubmit = async e => {
   if (nick === user.nick || !/^[a-z0-9_]{3,20}$/.test(nick)) return say('Enter a friend’s nickname.');
   try {
     const id = await db('GET', 'nicknames/' + nick);
-    if (!id) return say('No one has that nickname.');
+    if (!id) return say('No one has that nickname.', null, 'error');
     await db('PUT', `requests/${id}/${user.uid}`, user.nick);
     $('add').reset();
     say('Friend request sent.');
@@ -544,7 +559,7 @@ $('call').onclick = async () => {
     await start(code, f.name);
     call.to = id;
     call.wantCam = wantCam;
-  } catch { say('Could not start the call. They may be in another one.'); }
+  } catch { say('Could not start the call. They may be in another one.', null, 'error'); }
 };
 let tone;
 function stopRing() { clearInterval(tone); clearTimeout(ringing?.timeout); ringing = null; $('ring').hidden = true; }
@@ -671,7 +686,7 @@ $('photo').onchange = async () => {
     Object.assign(profile, { pv, photo: data });
     showMe();
     say('Picture updated.');
-  } catch { say('Could not use that picture.'); }
+  } catch { say('Could not use that picture.', null, 'error'); }
 };
 const themes = {
   default: 'radial-gradient(120% 90% at 80% 0, #3b2a86, #111024 65%)',
@@ -695,7 +710,7 @@ for (const [id, el] of [['bg', document.body], ['chatbg', $('log')]]) {
       localStorage.setItem('img_' + id, await shrink($(id + 'file').files[0], 1600));
       localStorage.setItem(id, 'custom');
       background(id, el);
-    } catch { say('Could not use that picture.'); }
+    } catch { say('Could not use that picture.', null, 'error'); }
   };
   background(id, el);
 }
@@ -726,7 +741,7 @@ let game = null;
 window.setProcesses = list => {
   const all = { ...known };
   $('games').value.split('\n').forEach(row => { const [exe, name] = row.split('='); if (name) all[exe.trim().toLowerCase()] = name.trim(); });
-  const found = list.map(exe => all[exe]).find(Boolean);
+  const found = list.map(exe => all[exe]).find(Boolean)?.slice(0, 60);
   if (found === game?.game) return;
   game = found ? { game: found, since: now() } : null;
   if (user?.nick) beat().catch(() => {});
@@ -863,7 +878,7 @@ $('zsave').onclick = () => {
 };
 async function takePicture(file) {
   if (!open || !/^image\/(jpeg|png|webp)$/.test(file?.type)) return;
-  try { edit(await shrink(file, 1920), open); } catch { say('Could not use that picture.'); }
+  try { edit(await shrink(file, 1920), open); } catch { say('Could not use that picture.', null, 'error'); }
 }
 addEventListener('paste', e => takePicture(e.clipboardData.files[0]));
 addEventListener('dragover', e => e.preventDefault());
@@ -1002,7 +1017,7 @@ $('mictest').onclick = async () => {
     player.play();
     test = { chain, player };
     $('mictest').textContent = 'Stop test';
-  } catch { say('Could not open the microphone.'); }
+  } catch { say('Could not open the microphone.', null, 'error'); }
 };
 $('dlg').addEventListener('close', stopTest);
 
